@@ -181,8 +181,6 @@ Concise ways to describe the project without overstating the research results:
 - Engineered an evidence-grounded document pipeline that reconstructs recurring schedules from positioned PDF/OCR text while requiring exact source spans and editable human review before persistence.
 - Hardened and tested the production desktop boundary with sandboxed renderers, strict IPC validation, isolated model workers, first-launch artifact attestation, offline end-to-end smoke coverage, package audits, and a three-OS CI matrix.
 
-Good interview discussion areas include why calendar execution remains deterministic, how confidence gating limits model authority, why response facts use protected placeholders, how synthetic evaluations can mislead, and how worker lifetime and quantization trade accuracy for install size and responsiveness.
-
 ## Privacy and limitations
 
 Remind Me has no account requirement, telemetry, or required server. Calendar data and assistant history are stored on the device. The optional language pack is downloaded only after explicit consent, verified by SHA-256, and used locally afterward. Canvas is opt-in and read-only: when connected, the app sends a device-protected personal token only to the Canvas site the user chooses, fetches assignments on request, and saves only user-selected due dates locally. The token is excluded from backups.
