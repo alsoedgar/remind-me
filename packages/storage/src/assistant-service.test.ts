@@ -11,7 +11,7 @@ import type {
   FlexModelPlanContext,
   FlexModelStatus
 } from '@remind-me/contracts'
-import { RemindSpeakPlanner } from '@remind-me/model-runtime'
+import { RemindCorePlanner, RemindSpeakPlanner } from '@remind-me/model-runtime'
 import {
   groundFlexiblePlan,
   PersistentAssistantService,
@@ -78,6 +78,84 @@ function conversationalPlanner(
 }
 
 describe('PersistentAssistantService', () => {
+  it('filters lower RemindCore scores without losing a deterministic event', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const planner = await RemindCorePlanner.load(modelRoot)
+      const text = 'Schedule a 30-minute meeting with Alex tomorrow at 3 PM'
+      const prediction = planner.predict(text)
+      const predict = vi
+        .spyOn(planner, 'predict')
+        .mockReturnValue({ ...prediction, operationConfidence: 0.8 })
+      const calendar = new PersistentCalendarService(repository)
+      const assistant = new PersistentAssistantService(repository, planner)
+      for (const remindCore of [true, false]) {
+        calendar.updatePreferences({
+          assistantModels: {
+            mode: 'fast',
+            remindCore,
+            coreFloor: 0.9,
+            remindSpeak: false,
+            shortcuts: []
+          }
+        })
+        const result = await assistant.send({ conversationId: null, text, range })
+        expect(result.response.processing?.parser).toBe(remindCore ? 'filtered' : 'rules')
+        expect(result.conversation.activeProposal?.payload).toMatchObject({
+          form: { startTime: '15:00', endTime: '15:30' }
+        })
+        assistant.reject({
+          proposalId: result.conversation.activeProposal!.id,
+          mode: 'cancel',
+          range
+        })
+      }
+      expect(predict).toHaveBeenCalledOnce()
+    } finally {
+      repository.close()
+    }
+  })
+  it('keeps fast mode local, preserves shortcuts, and applies model switches without restarting', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const calendar = new PersistentCalendarService(repository)
+      const models = {
+        mode: 'fast' as const,
+        remindCore: false,
+        remindSpeak: false,
+        shortcuts: [{ label: 'Focus', prompt: 'Block 30 minutes of focus time tomorrow at noon' }]
+      }
+      calendar.updatePreferences({ assistantModels: models })
+      calendar.updatePreferences({ reduceMotion: true })
+      expect(repository.getPreferences().assistantModels).toEqual(models)
+      const plan = vi.fn(async () => null)
+      const chat = vi.fn(async () => 'General advice')
+      const assistant = new PersistentAssistantService(repository, null, null, null, null, {
+        plan,
+        chat
+      })
+      const send = (text: string) => assistant.send({ conversationId: null, text, range })
+      const draft = await send(models.shortcuts[0]!.prompt)
+      expect(draft.conversation.activeProposal?.payload).toMatchObject({
+        kind: 'event-save',
+        form: { title: 'focus time', startTime: '12:00', endTime: '12:30' }
+      })
+      expect(draft.response.processing?.workload).toBe('none')
+      assistant.reject({ proposalId: draft.conversation.activeProposal!.id, mode: 'cancel', range })
+      const complex =
+        'Could you add guitar practice for the ninth day of September at half past two in the afternoon?'
+      await send(complex)
+      expect(plan).not.toHaveBeenCalled()
+      const question = 'Explain why leaves change color in autumn'
+      expect((await send(question)).response.text).toContain('Fast mode')
+      expect(chat).not.toHaveBeenCalled()
+      calendar.updatePreferences({ assistantModels: { ...models, mode: 'local' } })
+      await send(question)
+      expect(chat).toHaveBeenCalledOnce()
+    } finally {
+      repository.close()
+    }
+  })
   it('keeps an oversized model request editable without calling the provider or saving anything', async () => {
     const repository = new SqliteCalendarRepository(':memory:')
     try {

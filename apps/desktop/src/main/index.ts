@@ -410,6 +410,15 @@ function scheduleSmokeResult(window: BrowserWindow): void {
             focusOnOpen &&
             focusAfterClear &&
             typingAfterReopen
+          const modeControl = document.querySelector('select[name="assistant-mode"]')
+          if (modeControl) {
+            modeControl.value = 'fast'
+            modeControl.dispatchEvent(new Event('change', { bubbles: true }))
+          }
+          const modePersisted = Boolean(await waitFor(() =>
+            modeControl?.value === 'fast' && !modeControl.disabled
+          )) && (await window.remindMe.getCalendarSnapshot(range)).preferences.assistantModels?.mode === 'fast'
+            && composerAfterReopen?.value === 'typing works after reopening'
           document.querySelector('[aria-label="Close assistant sidebar"]')?.click()
           await window.remindMe.saveReminder({
             id: null,
@@ -526,6 +535,7 @@ function scheduleSmokeResult(window: BrowserWindow): void {
               voiceAfterIdle.unloadsWhenIdle === true,
             assistantClosingMotion,
             assistantComposerRecovery,
+            modePersisted,
             focusOnOpen,
             focusAfterClear,
             typingAfterReopen,
@@ -996,10 +1006,17 @@ if (!hasSingleInstanceLock) {
         localRelease.plannerInfo,
         localRelease.speaker,
         localRelease.speakerInfo,
-        connectedAssistantFallbacks(onlineAiService, {
-          calendarPlanner: flexModelRuntime,
-          generalResponder: flexModelRuntime
-        })
+        connectedAssistantFallbacks(
+          onlineAiService,
+          {
+            calendarPlanner: flexModelRuntime,
+            generalResponder: flexModelRuntime
+          },
+          () =>
+            Boolean(
+              repository && (repository.getPreferences().assistantModels?.mode ?? 'auto') === 'auto'
+            )
+        )
       )
       voiceRuntime = new OfflineVoiceRuntime(voiceRuntimePaths(), isTestRun ? 300 : undefined)
       const canvasService = new CanvasService({

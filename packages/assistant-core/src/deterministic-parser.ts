@@ -11,7 +11,7 @@ import {
   type Weekday
 } from '@remind-me/contracts'
 import { typoPhraseSimilarity } from './input-normalizer'
-import { calendarDelay, findDuration, requestedOccurrences } from './duration'
+import { calendarDelay, findDuration, leadingDuration, requestedOccurrences } from './duration'
 
 export interface DeterministicParserContext {
   requestId: string
@@ -2421,7 +2421,18 @@ export function parseCalendarText(
       context.semanticHint?.operation === 'event.create'
         ? hintedText(sourceText, context.semanticHint.locationSpan, evidenceId)
         : null
-    const duration = findDuration(sourceText, 'for')
+    const trailing = findDuration(sourceText, 'for')
+    const baseTitle = titleBeforeTemporal(sourceText.slice(0, trailing?.start), date, time)
+    const leading = leadingDuration(baseTitle)
+    const prefixStart = leading ? sourceText.indexOf(leading.prefix) : -1
+    const duration =
+      leading && prefixStart >= 0
+        ? {
+            start: prefixStart,
+            end: prefixStart + leading.prefix.length,
+            minutes: trailing || leading.minutes > 10_080 ? null : leading.minutes
+          }
+        : trailing
     if (
       duration &&
       (!duration.minutes ||
@@ -2436,8 +2447,7 @@ export function parseCalendarText(
         'Please give either a start and end time or one duration in minutes or hours.'
       )
     }
-    const title =
-      hintedTitle?.value ?? titleBeforeTemporal(sourceText.slice(0, duration?.start), date, time)
+    const title = leading?.title ?? hintedTitle?.value ?? baseTitle
     if (!title)
       return clarify(context, sourceText, 'unclear-reference', 'What is the event called?')
     const draft = baseDraft(
@@ -2447,7 +2457,9 @@ export function parseCalendarText(
       'low',
       hintedTitle ? Math.min(0.93, context.semanticHint?.confidence ?? 0.93) : 0.93
     )
-    draft.fields.title = hintedTitle ?? sourcedText(title, sourceText, evidenceId)
+    draft.fields.title = leading
+      ? sourcedText(title, sourceText, evidenceId)
+      : (hintedTitle ?? sourcedText(title, sourceText, evidenceId))
     draft.fields.description = hintedDescription
     const tailStart = Math.max(date.end, time?.end ?? 0, endDate?.end ?? 0)
     const tail =

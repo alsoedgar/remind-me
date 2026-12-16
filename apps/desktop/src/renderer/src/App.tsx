@@ -25,6 +25,7 @@ import { DesktopWidget } from './components/desktop-widget'
 import { DocumentImportDialog } from './components/document-import-dialog'
 import { CanvasAssignments } from './components/canvas-assignments'
 import { OnlineAiConnection } from './components/online-ai-connection'
+import { ModelSettings } from './components/assistant-models'
 import { ThemeCustomizer } from './components/theme-customizer'
 import { dayAgendaItems } from './day-agenda'
 import { appearanceFromPreferences, applyAppearanceToDocument } from './theme-runtime'
@@ -1550,6 +1551,7 @@ function SettingsView({
         </section>
       </div>
       <div className="settings-side-stack">
+        <ModelSettings installed={flexModelInstalled && Boolean(flexModel?.enabled)} />
         <section className="paper-card settings-section companion-settings">
           <p className="eyebrow">Desktop companion</p>
           <h2>Keep the day within reach</h2>
@@ -1785,9 +1787,11 @@ function SettingsView({
           title={
             appInfo === null
               ? 'Checking RemindCore…'
-              : appInfo.planner.available
-                ? 'Scratch-trained, safely grounded'
-                : 'Using the rules fallback'
+              : snapshot.preferences.assistantModels?.remindCore === false
+                ? 'Using calendar rules'
+                : appInfo.planner.available
+                  ? 'Scratch-trained, safely grounded'
+                  : 'Using the rules fallback'
           }
           defaultOpen={Boolean(appInfo?.planner.error)}
         >

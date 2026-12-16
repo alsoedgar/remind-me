@@ -39,6 +39,19 @@ const durationPattern = new RegExp(
 )
 
 const calendarDelayPattern = new RegExp('\\bin\\s+(' + amount + ')\\s+(days?|weeks?)\\b', 'iu')
+const durationPrefix = new RegExp(
+  '^(' + amount + ')[ -](hours?|hrs?|minutes?|mins?)\\s+(?:of\\s+)?(?=\\S)',
+  'iu'
+)
+
+export function leadingDuration(
+  title: string
+): { title: string; minutes: number; prefix: string } | null {
+  const match = durationPrefix.exec(title)
+  if (!match?.[1] || !match[2]) return null
+  const minutes = numberValue(match[1].toLowerCase()) * (/^h/iu.test(match[2]) ? 60 : 1)
+  return { title: title.slice(match[0].length), minutes, prefix: match[0] }
+}
 const repeatCountPattern = new RegExp(
   '\\bfor\\s+(' + amount + ')\\s+(?:times|occurrences?)\\b',
   'iu'

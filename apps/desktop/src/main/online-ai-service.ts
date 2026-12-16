@@ -486,15 +486,17 @@ export class OnlineAiService {
 
 export function connectedAssistantFallbacks(
   online: OnlineAiService,
-  local: AssistantFallbackServices
+  local: AssistantFallbackServices,
+  allowOnline: () => boolean = () => true
 ): AssistantFallbackServices {
   const getFailureMessage = async (): Promise<string | null> => {
+    if (!allowOnline()) return null
     const status = await online.getStatus()
     return status.useForAssistant ? status.lastError : null
   }
   const getStatus = async (provider: AssistantFallbackServices['calendarPlanner']) => {
-    const status = await online.getStatus()
-    if (status.configured && status.useForAssistant)
+    const status = allowOnline() ? await online.getStatus() : null
+    if (status?.configured && status.useForAssistant)
       return { state: 'ready' as const, enabled: true, error: status.lastError, lastRequest: null }
     return (
       (await provider?.getStatus?.()) ?? {
@@ -510,14 +512,14 @@ export function connectedAssistantFallbacks(
       getFailureMessage,
       getStatus: () => getStatus(local.calendarPlanner),
       planCalendar: async (text, context, options) =>
-        (await online.assistantEnabled())
+        allowOnline() && (await online.assistantEnabled())
           ? online.planCalendar(text, context, options)
           : (local.calendarPlanner?.planCalendar(text, context, options) ?? { kind: 'missing' })
     },
     generalResponder: {
       getFailureMessage,
       getStatus: async () => {
-        if (await online.assistantEnabled()) return getStatus(null)
+        if (allowOnline() && (await online.assistantEnabled())) return getStatus(null)
         return (
           (await local.generalResponder?.getStatus?.()) ?? {
             state: 'not-installed' as const,
@@ -528,7 +530,7 @@ export function connectedAssistantFallbacks(
         )
       },
       respondGeneral: async (input, onChunk, options) =>
-        (await online.assistantEnabled())
+        allowOnline() && (await online.assistantEnabled())
           ? online.respondGeneral(input, onChunk, options)
           : (local.generalResponder?.respondGeneral(input, onChunk, options) ?? { kind: 'missing' })
     }

@@ -3,6 +3,10 @@ import type { AssistantConversation, AssistantExchange } from '@remind-me/contra
 import { useCalendarStore } from './calendar-store'
 
 interface AssistantState {
+  lastProcessing: {
+    turnId: string
+    info: NonNullable<AssistantExchange['response']['processing']>
+  } | null
   conversation: AssistantConversation | null
   composer: string
   loading: boolean
@@ -79,6 +83,7 @@ function modelActivityMessage(
 }
 
 export const useAssistantStore = create<AssistantState>((set, get) => ({
+  lastProcessing: null,
   conversation: null,
   composer: '',
   loading: false,
@@ -161,6 +166,12 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       applyExchange(exchange)
       const feedbackId = feedbackRequestId(exchange)
       set({
+        lastProcessing: exchange.response.processing
+          ? {
+              turnId: exchange.conversation.turns.at(-1)?.id ?? '',
+              info: exchange.response.processing
+            }
+          : null,
         ...(exchange.response.restoreDraft && input === undefined && !get().composer
           ? { composer: draft }
           : {}),
@@ -327,6 +338,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
         streamId: null,
         streamingReply: null,
         feedbackEligibleRequestIds: [],
+        lastProcessing: null,
         replyRatings: {}
       })
       return true

@@ -92,6 +92,21 @@ const group = {
 const pageImageDataUrl = 'data:image/png;base64,iVBORw0KGgo='
 
 describe('optional OpenAI connection', () => {
+  it('honors a local-only mode even with an active online connection', async () => {
+    const { service, fetcher } = await setup()
+    await connect(service)
+    fetcher.mockClear()
+    const planCalendar = vi.fn(async () => ({ kind: 'not-calendar' as const }))
+    const providers = connectedAssistantFallbacks(
+      service,
+      { calendarPlanner: { planCalendar }, generalResponder: null },
+      () => false
+    )
+    await providers.calendarPlanner!.planCalendar('Schedule lunch', context)
+    expect(planCalendar).toHaveBeenCalledOnce()
+    expect(await providers.generalResponder!.getStatus!()).toMatchObject({ enabled: false })
+    expect(fetcher).not.toHaveBeenCalled()
+  })
   it('declines oversized plans before sending the text', async () => {
     const { service, fetcher } = await setup()
     await connect(service)

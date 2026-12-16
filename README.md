@@ -56,6 +56,22 @@ All preview data below is synthetic. The captures are produced by the production
 - Run as a full app, a pinned 420 × 680 mini calendar, or a tiny glance window at sign-in.
 - Customize palettes, density, typography contrast, and paper, frosted-glass, or liquid-glass surfaces.
 
+## Choosing assistant models
+
+Change the mode in the assistant sidebar or Settings. The selection persists on this device.
+
+| Mode           | How it handles requests                                                                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Auto (default) | Simple requests run locally. Harder ones use the connected provider when enabled, or the optional local language pack. |
+| Local          | The assistant uses only local tools and installed models, even with an active online connection.                       |
+| Fast           | Skip both the optional language pack and the online provider for calendar commands and built-in replies.               |
+
+In Settings, turn RemindCore interpretation and RemindSpeak wording on or off independently. The optional 0.75 and 0.90 confidence floors filter RemindCore routing and operation predictions in addition to its built-in checks. Higher thresholds can increase clarifications. To try calendar rules alone, choose Fast and turn off both models.
+
+Save up to six prompts, such as “Block 45 minutes of focus time tomorrow at noon.” A shortcut loads the text into an empty composer. You can edit it before sending. Calendar changes still need confirmation.
+
+Switching back to Auto can include recent messages in online context. Clear the conversation first if those messages should stay private. Document sharing and voice transcription have separate controls.
+
 ## Why the implementation is interesting
 
 This project is deliberately more than an Electron shell around an API:

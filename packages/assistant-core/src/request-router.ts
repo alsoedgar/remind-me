@@ -217,7 +217,21 @@ function applyRewrite(
   return next
 }
 
+// Verbs in explanatory questions often describe a process, not a request to edit.
+// Keep dates, calendar nouns and separate action clauses as independent signals.
+export function calendarSignalText(value: string): string {
+  if (
+    !/^(?:(?:can|could|would) you )?(?:explain (?:why|how)|(?:why|how) (?:do|does|did))\b/iu.test(
+      value
+    ) ||
+    /[;]|\b(?:and|then|also|please|my|our|it|this|that)\b/iu.test(value)
+  )
+    return value
+  return value.replace(/\b(?:change|move|shift|repeat|form|set)\b/giu, ' ')
+}
+
 export function hasCalendarRequestSignal(value: string): boolean {
+  value = calendarSignalText(value)
   return /\b(?:add|agenda|appointment|assignments?|availability|available|book|calendar|cancel|change|class|complete|conflict|copy|course|create|deadlines?|delete|duplicate|due|events?|exams?|finals?|find|homework|meeting|midterms?|modify|move|paper|plans?|projects?|quiz(?:zes)?|remind|reminders?|remove|rename|repeat|reschedule|schedule|search|shift|show|tasks?|tests?|today|tomorrow|tmr|tmrw|tmw|update|weekend|worksheet|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b(?:pencil|slot)\s+(?:me\s+)?in\b|\b(?:block\s+off|set\s+aside|carve\s+out)\b|\b(?:do\s+not|don't)\s+(?:let\s+me\s+)?forget\b|\bi\s+need\s+to\s+remember\b|\b(?:am|will|would|could)\s+i\s+(?:be\s+)?(?:free|busy)\b|\bwhat (?:do|did) i have\b|\bwhat(?:'s|s| is) (?:on|coming up|next|tomorrow|tmr|tmrw|tmw|today|due)\b|^(?:when|where)\s+is\b|\b(?:at|around|before|after|from|between|until|by)\s+\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\b|\b\d{1,4}[/-]\d{1,2}(?:[/-]\d{1,4})?\b/iu.test(
     value
   )

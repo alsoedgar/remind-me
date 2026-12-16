@@ -21,6 +21,7 @@ import type { EditorRequest } from './editors'
 import { shouldSubmitComposerKey } from './composer-keyboard'
 import { focusComposerAtEnd } from './composer-focus'
 import { assistantSuggestions } from './assistant-prompts'
+import { ModelSelector } from './assistant-models'
 import { proposalDetails } from './proposal-details'
 import { agendaReply } from './assistant-agenda'
 
@@ -113,13 +114,19 @@ export function AssistantPanel({
   const rateReply = useAssistantStore((state) => state.rateReply)
   const clearError = useAssistantStore((state) => state.clearError)
   const snapshot = useCalendarStore((state) => state.snapshot)
+  const lastProcessing = useAssistantStore((s) => s.lastProcessing)
+  const info =
+    lastProcessing?.turnId === conversation?.turns.at(-1)?.id ? lastProcessing?.info : null
+  const models = snapshot?.preferences.assistantModels
+  const shortcuts = models?.shortcuts ?? []
   const agenda = useMemo(() => agendaReply(conversation, snapshot), [conversation, snapshot])
   const timelineRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const focusRequestRef = useRef(0)
   const [clearArmed, setClearArmed] = useState(false)
   const [earlierTurns, setEarlierTurns] = useState(0)
-  const [onlineEnabled, setOnlineEnabled] = useState(false)
+  const [connected, setOnlineEnabled] = useState(false)
+  const onlineEnabled = connected && (models?.mode ?? 'auto') === 'auto'
   const voiceState = useVoiceStore((state) => state.state)
   const voiceRuntime = useVoiceStore((state) => state.runtime)
   const voiceProgress = useVoiceStore((state) => state.progress)
@@ -134,7 +141,8 @@ export function AssistantPanel({
   const cancelVoice = useVoiceStore((state) => state.cancel)
   const clearVoiceReady = useVoiceStore((state) => state.clearReady)
   const voiceActive = ['requesting', 'recording', 'transcribing'].includes(voiceState)
-  const actionPending = busy || voiceActive || loading
+  const calendarBusy = useCalendarStore((s) => s.busy)
+  const actionPending = busy || voiceActive || loading || calendarBusy
 
   const requestComposerFocus = useCallback((): void => {
     const request = ++focusRequestRef.current
@@ -395,30 +403,67 @@ export function AssistantPanel({
         </header>
 
         <div className="prompt-suggestions" aria-label="Things to try">
-          {assistantSuggestions
-            .slice(0, mode === 'workspace' ? assistantSuggestions.length : 2)
-            .map((suggestion) => (
-              <button
-                key={suggestion}
-                type="button"
-                disabled={actionPending || Boolean(composer.trim())}
-                onClick={() => {
-                  setClearArmed(false)
-                  setComposer(suggestion)
-                  requestComposerFocus()
-                }}
-              >
-                {suggestion}
-              </button>
-            ))}
+          {[
+            ...shortcuts,
+            ...assistantSuggestions
+              .slice(0, mode === 'workspace' ? assistantSuggestions.length : 2)
+              .map((prompt) => ({ label: prompt, prompt }))
+          ].map(({ label, prompt }, index) => (
+            <button
+              key={index}
+              title={prompt}
+              data-pinned={index < shortcuts.length}
+              type="button"
+              disabled={actionPending || Boolean(composer.trim())}
+              onClick={() => {
+                setClearArmed(false)
+                setComposer(prompt)
+                requestComposerFocus()
+              }}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         {!compact ? (
           <div className="assistant-context-strip" aria-label="Assistant privacy and safety">
+            <ModelSelector />
             <span>
-              <i aria-hidden="true" /> {onlineEnabled ? 'Online assistance enabled' : 'On device'}
+              <i aria-hidden="true" /> {onlineEnabled ? 'Online enabled' : 'On device'}
             </span>
-            <span>{proposal ? 'Waiting for your review' : 'Review before saving'}</span>
+            <span>
+              {info && !busy ? (
+                <>
+                  {info.workload === 'none'
+                    ? info.parser
+                      ? {
+                          rules: 'Calendar rules',
+                          assisted: 'RemindCore',
+                          agreement: 'Rules + RemindCore',
+                          filtered: 'Rules · score filtered'
+                        }[info.parser]
+                      : info.route === 'calendar'
+                        ? 'Calendar'
+                        : 'Built-in'
+                    : info.accepted
+                      ? info.workload === 'plan'
+                        ? 'Language planner'
+                        : 'Chat model'
+                      : 'No model result'}
+                  {' · '}
+                  {new Intl.NumberFormat(snapshot?.preferences.locale, {
+                    style: 'unit',
+                    unit: info.durationMs < 1000 ? 'millisecond' : 'second',
+                    maximumFractionDigits: 1
+                  }).format(info.durationMs < 1000 ? info.durationMs : info.durationMs / 1000)}
+                </>
+              ) : proposal ? (
+                'Waiting for review'
+              ) : (
+                'Review before saving'
+              )}
+            </span>
           </div>
         ) : null}
 
@@ -811,6 +856,7 @@ export function AssistantPanel({
             ref={inputRef}
             id={inputId}
             data-testid="assistant-composer-input"
+            name="assistant-message"
             rows={1}
             value={composer}
             onChange={(event) => {

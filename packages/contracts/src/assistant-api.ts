@@ -118,6 +118,16 @@ export const assistantResponseSchema = z
     relatedReminderIds: z.array(identifierSchema).max(100),
     receipt: mutationReceiptSchema.nullable(),
     restoreDraft: z.boolean().optional(),
+    processing: z
+      .object({
+        route: z.enum(['conversation', 'memory', 'calendar', 'broad-chat']),
+        workload: z.enum(['none', 'plan', 'chat']),
+        parser: z.enum(['rules', 'assisted', 'agreement', 'filtered']).optional(),
+        durationMs: z.number().nonnegative(),
+        accepted: z.boolean()
+      })
+      .strict()
+      .optional(),
     feedbackEligible: z.boolean().optional()
   })
   .strict()

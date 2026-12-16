@@ -182,6 +182,33 @@ export const savedThemeSchema = z
   })
   .strict()
 
+export const assistantModelsSchema = z
+  .object({
+    mode: z.enum(['auto', 'local', 'fast']),
+    remindCore: z.boolean(),
+    coreFloor: z.union([z.literal(0), z.literal(0.75), z.literal(0.9)]).optional(),
+    remindSpeak: z.boolean(),
+    shortcuts: z
+      .array(
+        z
+          .object({
+            label: z.string().trim().min(1).max(28),
+            prompt: z.string().trim().min(1).max(500)
+          })
+          .strict()
+      )
+      .max(6)
+  })
+  .strict()
+
+export type AssistantModels = z.infer<typeof assistantModelsSchema>
+export const defaultAssistantModels: AssistantModels = {
+  mode: 'auto',
+  remindCore: true,
+  remindSpeak: true,
+  shortcuts: []
+}
+
 export const preferencesEntitySchema = z
   .object({
     id: z.literal('local'),
@@ -207,6 +234,7 @@ export const preferencesEntitySchema = z
     launchAtLogin: z.boolean().default(false),
     startupWindowMode: z.enum(['full', 'widget', 'glance']).default('glance'),
     privacyMode: z.literal('local-only'),
+    assistantModels: assistantModelsSchema.optional(),
     responseStyle: responseStyleSchema,
     assistantProfile: assistantProfileSchema.default({
       preferredName: '',

@@ -648,11 +648,129 @@ h3,
   padding: 0.45rem 0.7rem;
   color: var(--color-text-secondary);
   font-family: var(--font-family-mono);
-  font-size: 0.58rem;
+  font-size: 0.68rem;
   font-weight: 800;
   background: color-mix(in srgb, var(--color-bg-card) 68%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-border) 48%, transparent);
   border-radius: var(--radius-sm);
+}
+
+.model-selector,
+.shortcut-form input,
+.shortcut-form textarea,
+.saved-prompt button,
+.shortcut-form button:not(.retro-button) {
+  padding: 0.48rem 0.65rem;
+  color: var(--color-text-primary);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+.model-selector {
+  padding: 0.22rem 0.4rem;
+  cursor: pointer;
+}
+.model-options,
+.shortcut-form > div,
+.saved-prompt {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+}
+.model-options {
+  margin: 1rem 0 0.6rem;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.model-options input {
+  accent-color: var(--color-border);
+}
+.model-settings h3 {
+  margin: 1rem 0 0.35rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--color-border);
+}
+.model-settings .muted-copy {
+  display: block;
+  margin: 0.45rem 0;
+}
+.model-threshold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+.model-settings .check-label {
+  padding: 0.18rem 0;
+}
+.model-options label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  flex: 1;
+  padding: 0.65rem;
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+.model-options label:has(:checked),
+.prompt-suggestions button[data-pinned='true'] {
+  background: var(--color-accent);
+  color: var(--color-text-primary);
+}
+.model-options label:hover,
+.model-selector:hover,
+.shortcut-form button:hover,
+.saved-prompt button:hover {
+  box-shadow: 0 2px 0 var(--color-border);
+}
+.shortcut-form,
+.shortcut-form label {
+  display: grid;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.shortcut-form input,
+.shortcut-form textarea {
+  width: 100%;
+  min-width: 0;
+}
+.shortcut-form textarea {
+  resize: vertical;
+}
+.saved-prompt {
+  margin-bottom: 0.6rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--color-border);
+}
+.saved-prompt > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.saved-prompt small {
+  display: block;
+  color: var(--color-text-secondary);
+}
+.assistant-sidebar,
+.conversation-timeline {
+  overscroll-behavior: contain;
+}
+.assistant-workspace .prompt-suggestions:has([data-pinned='true']) {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 100%;
+  padding: 0.2rem;
+}
+.prompt-suggestions button {
+  flex-shrink: 0;
 }
 
 .assistant-context-strip span {

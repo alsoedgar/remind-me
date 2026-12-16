@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks'
 import { Temporal } from '@js-temporal/polyfill'
 import {
   assistantPlanForCapability,
+  calendarSignalText,
   assistantPlanFromCalendarDrafts,
   createGroundedReply,
   findDuration,
@@ -188,6 +189,7 @@ export interface AssistantExecutionTrace {
 }
 
 interface MutableAssistantExecutionTrace {
+  parser?: NonNullable<AssistantResponse['processing']>['parser']
   route: AssistantExecutionTrace['route']
   contextFrame: AssistantContextFrame
   fallbackWorkload: AssistantExecutionTrace['fallbackWorkload']
@@ -1505,6 +1507,7 @@ function normalizedMemory(value: string): string {
 }
 
 function looksLikeCalendarMutation(value: string): boolean {
+  value = calendarSignalText(value)
   return (
     /\b(?:add|block|book|bump|cancel|change|clone|complete|copy|create|delete|ditch|drop|duplicate|finish|mark|modify|move|postpone|push|put|remind|remove|rename|repeat|reschedule|save|schedule|scrap|set|shift|update)\b/iu.test(
       value
@@ -2663,7 +2666,17 @@ export class PersistentAssistantService {
       truncated: false
     }
     try {
-      return await this.sendWithTrace(input, runtime, trace)
+      const exchange = await this.sendWithTrace(input, runtime, trace)
+      exchange.response.processing = {
+        route: trace.route,
+        ...(trace.parser ? { parser: trace.parser } : {}),
+        workload: trace.fallbackWorkload,
+        durationMs: Math.round(performance.now() - started),
+        accepted: ['plan-accepted', 'answered', 'clarified', 'offline-limit', 'refused'].includes(
+          trace.fallbackReason
+        )
+      }
+      return exchange
     } finally {
       this.executionTraces.push({
         schemaVersion: 1,
@@ -2816,13 +2829,18 @@ export class PersistentAssistantService {
       })
     }
 
+    const preferences = this.repository.getPreferences()
+    const planner = preferences.assistantModels?.remindCore === false ? null : this.planner
+    const coreFloor = preferences.assistantModels?.coreFloor ?? 0
     let nativeAssistantPrediction: RemindCoreAssistantPrediction | null
     try {
       nativeAssistantPrediction =
-        this.planner?.classifyAssistant(
+        planner?.classifyAssistant(
           requestRoute.normalizedText,
           nativeAssistantContext(conversation.dialogueState)
         ) ?? null
+      if (nativeAssistantPrediction && nativeAssistantPrediction.routeConfidence < coreFloor)
+        nativeAssistantPrediction = null
     } catch {
       nativeAssistantPrediction = null
     }
@@ -2991,7 +3009,6 @@ export class PersistentAssistantService {
       })
     }
 
-    const preferences = this.repository.getPreferences()
     const now = new Date().toISOString()
     const zonedNow = Temporal.Instant.from(now).toZonedDateTimeISO(preferences.timezone)
     const dialogueContext = this.dialogueContextForPlanner(conversation.id, trace)
@@ -3090,11 +3107,21 @@ export class PersistentAssistantService {
     const requiresMultipleActionCoverage = expectedActionCount > 1
     let semanticPrediction: RemindCorePrediction | null
     try {
-      semanticPrediction = this.planner?.predict(routedText) ?? null
+      semanticPrediction = planner?.predict(routedText) ?? null
+      if (semanticPrediction && semanticPrediction.operationConfidence < coreFloor) {
+        trace.parser = 'filtered'
+        semanticPrediction = null
+      }
     } catch {
       semanticPrediction = null
     }
     let parseResult = planCalendarTextHybrid(parserContext, semanticPrediction)
+    trace.parser ??=
+      parseResult.route === 'model-assisted'
+        ? 'assisted'
+        : parseResult.route === 'rules-model-agreement'
+          ? 'agreement'
+          : 'rules'
     let disposition = getActionDisposition(parseResult.draft)
     let usedFlexibleFallback = false
     let calendarFallbackResult: FlexModelCalendarFallbackResult | null = null
@@ -3111,7 +3138,9 @@ export class PersistentAssistantService {
         needsFlexiblePlanRepair(routedText, parseResult)) ||
         requiresMultipleActionCoverage)
 
-    if (needsCalendarFallback && this.calendarFallbackPlanner) {
+    if (needsCalendarFallback && preferences.assistantModels?.mode === 'fast') {
+      trace.fallbackReason = 'disabled'
+    } else if (needsCalendarFallback && this.calendarFallbackPlanner) {
       trace.fallbackWorkload = 'plan'
       let fallbackResult: FlexModelCalendarFallbackResult
       try {
@@ -4455,6 +4484,18 @@ export class PersistentAssistantService {
     onStatus?: (status: FlexModelJobStatus) => void,
     trace?: MutableAssistantExecutionTrace
   ): Promise<AssistantExchange | null> {
+    const preferences = this.repository.getPreferences()
+    if (preferences.assistantModels?.mode === 'fast') {
+      if (trace) trace.fallbackReason = 'disabled'
+      return this.respond(conversationId, id, range, {
+        kind: 'unsupported',
+        text: 'Fast mode handles calendar requests on this device. Switch to Local or Auto for general chat, then resend your message.',
+        restoreDraft: true,
+        relatedEventIds: [],
+        relatedReminderIds: [],
+        receipt: null
+      })
+    }
     if (trace) trace.fallbackWorkload = 'chat'
     if (!this.generalFallbackResponder) {
       if (trace) trace.fallbackReason = 'not-configured'
@@ -4466,7 +4507,6 @@ export class PersistentAssistantService {
     }
     if (sourceText.length > flexModelInputLimit)
       return this.modelInputTooLong(conversationId, id, range, flexModelInputLimit, trace)
-    const preferences = this.repository.getPreferences()
     const now = Temporal.Now.instant().toZonedDateTimeISO(preferences.timezone)
     const profile = preferences.assistantProfile.memoryEnabled
       ? preferences.assistantProfile
@@ -5651,7 +5691,13 @@ export class PersistentAssistantService {
       let prediction: SemanticPlannerPrediction | null = semanticPredictions?.[index] ?? null
       if (!prediction) {
         try {
-          prediction = this.planner?.predict(part) ?? null
+          if (preferences.assistantModels?.remindCore !== false)
+            prediction = this.planner?.predict(part) ?? null
+          if (
+            prediction &&
+            prediction.operationConfidence < (preferences.assistantModels?.coreFloor ?? 0)
+          )
+            prediction = null
         } catch {
           prediction = null
         }
@@ -5664,7 +5710,11 @@ export class PersistentAssistantService {
     let groundedBatchFallback: GroundedFlexibleAction[] | null = null
     let fallbackFailureDetail: string | null = null
 
-    if (batchNeedsFallback && this.calendarFallbackPlanner && !semanticPredictions?.length) {
+    if (batchNeedsFallback && preferences.assistantModels?.mode === 'fast') {
+      fallbackFailureDetail =
+        'Fast mode could not separate these changes. Try giving each item its own date and time or switch to Local or Auto.'
+      if (trace) trace.fallbackReason = 'disabled'
+    } else if (batchNeedsFallback && this.calendarFallbackPlanner && !semanticPredictions?.length) {
       if (trace) trace.fallbackWorkload = 'plan'
       const fallbackSource = requestParts.join('; ')
       let fallbackResult: FlexModelCalendarFallbackResult
@@ -6349,7 +6399,7 @@ export class PersistentAssistantService {
       templates,
       recentReplies,
       style: preferences.responseStyle,
-      templateGenerator: this.speaker,
+      templateGenerator: preferences.assistantModels?.remindSpeak === false ? null : this.speaker,
       templatePreferences: adaptation.enabled
         ? adaptation.entries
             .filter((entry) => entry.speechAct === speechAct)

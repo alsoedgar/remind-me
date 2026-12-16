@@ -70,6 +70,17 @@ function parse(
 }
 
 describe('deterministic calendar parser', () => {
+  it('keeps durations before the title and rejects contradictory durations', () => {
+    const meeting = parse('Schedule a 30-minute meeting with Alex tomorrow at 3 PM')
+    expect(meeting.fields.title?.value).toBe('meeting with Alex')
+    expect(meeting.fields.when?.value.durationMinutes).toBe(30)
+    expect(
+      parse('Book a forty five minute catch up tomorrow at noon').fields.when?.value.durationMinutes
+    ).toBe(45)
+    expect(parse('Book a 30 minute call tomorrow at noon for 45 minutes').operation).toBe(
+      'assistant.clarify'
+    )
+  })
   it('uses a trailing year for both ends of a past or cross-year date range', () => {
     const past = parse('Add conference from September 2 through September 4, 2025')
     expect(past.fields.when?.value.start.date).toEqual({ kind: 'absolute', date: '2025-09-02' })
