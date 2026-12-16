@@ -49,21 +49,35 @@ function plannerOperationGuide(text) {
   const rules = []
   const add = (...values) => rules.push(...values)
   const hasReminderLanguage =
-    /\b(?:remind|reminder|do not let me forget|don't let me forget|need to remember)\b/iu.test(
+    /\b(?:remind|reminders?|do not let me forget|don't let me forget|need to remember)\b/iu.test(
       request
     )
   const hasExplicitEventLanguage =
     /\b(?:event|appointment|meeting|class|exam|shift|reservation)\b/iu.test(request)
+  // A reminder in one clause should not suppress an event verb in a different clause.
+  const separateEvent =
+    hasReminderLanguage &&
+    request
+      .split(/\b(?:and|then|also|plus)\b|[;,]/iu)
+      .some(
+        (part) =>
+          /\b(?:add|book|create|schedule|block|pencil in|set aside)\b/iu.test(part) &&
+          !/\b(?:remind|reminders?|forget|remember)\b/iu.test(part)
+      )
   if (
     /\b(?:add|book|create|make|pencil in|slot in|block off|set aside|carve out|schedule)\b/iu.test(
       request
     ) &&
-    (!hasReminderLanguage || hasExplicitEventLanguage)
+    (!hasReminderLanguage || hasExplicitEventLanguage || separateEvent)
   ) {
     add('event.create adds an event')
   }
   if (hasReminderLanguage) {
     add('reminder.create adds a reminder')
+    if (separateEvent)
+      add(
+        'Give each creation its own titleText. For a reminder copy the task, excluding “remind me to” and timing'
+      )
   }
   if (/\b(?:move|reschedule|bump|postpone|push back|bring forward|shift)\b/iu.test(request)) {
     add('event.move changes its day or time', 'reminder.update changes a reminder date or time')
@@ -101,6 +115,12 @@ function plannerOperationGuide(text) {
       'reads use calendar.list, calendar.search, calendar.availability, or calendar.conflicts'
     )
   }
+  if (/\b(?:every|weekly|daily|monthly|yearly|occurrences?|until)\b/iu.test(request))
+    add('Keep the repeat interval and any end date or occurrence count in recurrenceText')
+  if (/\b(?:either|or)\b/iu.test(request))
+    add(
+      'Preserve alternatives in sourceText and omit ambiguous normalized fields for clarification'
+    )
   return `Calendar idioms: allowed operations for this request are ${[...new Set(rules)].join('; ')}.`
 }
 
@@ -261,12 +281,12 @@ function groundingEnvelopePattern(guide) {
 function turnRequirement(message) {
   const normalized = String(message).normalize('NFKC').trim()
   if (
-    /^(?:hello|hi|hey|good (?:morning|afternoon|evening))\b/iu.test(normalized) ||
+    /^(?:hello|hi|hey|good (?:morning|afternoon|evening))[\s!.,?]*$/iu.test(normalized) ||
     /\b(?:what can you do|what can you help|how can you help|capabilit(?:y|ies))\b/iu.test(
       normalized
     )
   ) {
-    return 'Use kind answer. Briefly mention calendars, reminders, planning, and ordinary conversation; do not ask for clarification.'
+    return 'Use kind answer. Explain your abilities with calendars, reminders, planning, and ordinary conversation. Example response format: {"kind":"answer","text":"I can check your calendar, set reminders, or help you plan your day. Try asking when you are free tomorrow.","factRefs":[],"writeClaim":false}'
   }
   if (
     /\b(?:live|right now|latest|real[- ]?time|current)\b/iu.test(normalized) &&

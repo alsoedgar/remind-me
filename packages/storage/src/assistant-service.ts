@@ -5,7 +5,9 @@ import {
   assistantPlanForCapability,
   assistantPlanFromCalendarDrafts,
   createGroundedReply,
+  findDuration,
   getActionDisposition,
+  hasSchedulingAlternatives,
   isUndatedReminderQuery,
   normalizeAssistantText,
   parseBulkClearIntent,
@@ -15,6 +17,7 @@ import {
   planCalendarTextHybrid,
   parseScheduleReplicationRequest,
   repairKnownMutationTargets,
+  requestedOccurrences,
   resolveContextualRequest,
   routeAssistantRequest,
   splitCalendarRequests,
@@ -61,6 +64,7 @@ import {
   flexModelCalendarFactPacketSchema,
   flexModelCalendarFallbackResultSchema,
   flexModelGeneralFallbackResultSchema,
+  flexModelInputLimit,
   reminderFormSchema,
   type AssistantConfirmRequest,
   type AssistantConversation,
@@ -155,6 +159,7 @@ export type AssistantContextFrame =
 
 export type AssistantFallbackReason =
   | 'not-needed'
+  | 'input-too-long'
   | 'not-configured'
   | 'not-calendar'
   | 'missing'
@@ -225,6 +230,8 @@ function adaptLegacyCalendarFallback(provider: FlexibleCalendarPlanner): Calenda
   return {
     ...(provider.getStatus ? { getStatus: provider.getStatus.bind(provider) } : {}),
     planCalendar: async (text, context) => {
+      if (text.length > flexModelInputLimit)
+        return { kind: 'input-too-long', limit: flexModelInputLimit }
       let plan: FlexModelPlan | null
       try {
         plan = await provider.plan(text, context)
@@ -715,14 +722,14 @@ function sourceDateCandidates(
     for (const [pattern, days] of [
       [/\bday before yesterday\b/iu, -2],
       [/\bday after tomorrow\b/iu, 2],
-      [/\byesterday\b/iu, -1],
-      [/\b(?:tomorrow|tmr|tmrw|tmw)\b/iu, 1],
-      [/\btoday\b/iu, 0]
+      [/(?<!day before )\byesterday\b/iu, -1],
+      [/(?<!day after )\b(?:tomorrow|tmr|tmrw|tmw)\b/iu, 1],
+      [/\b(?:today|tonight)\b/iu, 0]
     ] as const) {
       if (pattern.test(source)) dates.add(current.add({ days }).toString())
     }
     for (const match of source.matchAll(
-      /\\b(?:(last|next|this)\\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b/giu
+      /\b(?:(last|next|this)\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/giu
     )) {
       const target = weekdayNumberByName[match[2]?.toLocaleLowerCase() ?? '']
       if (!target) continue
@@ -744,6 +751,8 @@ function sourceClockCandidates(source: string): Set<string> {
     clocks.add(`${String(adjusted).padStart(2, '0')}:${String(minute).padStart(2, '0')}`)
   }
   for (const match of source.matchAll(/\b(\d{1,2})(?::(\d{1,2}))?\s*(a\.?m\.?|p\.?m\.?)\b/giu)) {
+    // In "quarter to 12 PM" the named hour is an anchor, not a second requested clock.
+    if (/\b(?:half|quarter)\s+(?:past|after|to)\s+$/iu.test(source.slice(0, match.index))) continue
     add(
       Number(match[1]),
       Number(match[2] ?? 0),
@@ -773,7 +782,7 @@ function sourceClockCandidates(source: string): Set<string> {
       add(
         direction === 'to' ? (hour === 1 ? 12 : hour - 1) : hour,
         direction === 'to' ? 45 : quarter ? 15 : 30,
-        meridiem
+        direction === 'to' && hour === 12 ? (meridiem === 'pm' ? 'am' : 'pm') : meridiem
       )
     }
   }
@@ -871,7 +880,7 @@ function canUseTemporalTranslation(
   context: FlexModelPlanContext | undefined
 ): boolean {
   if (!suppliedWhen) return false
-  if (/\b(?:either|or)\b/iu.test(copiedWhen?.text ?? actionSource)) return false
+  if (/\b(?:either|or)\b/iu.test(actionSource)) return false
   const normalizedDates = normalizedWhen.match(/\b\d{4}-\d{2}-\d{2}\b/gu) ?? []
   let availableDates = sourceDateCandidates(copiedWhen?.text ?? actionSource, context)
   if (availableDates.size === 0) {
@@ -881,6 +890,13 @@ function canUseTemporalTranslation(
   if (!copiedWhen && normalizedDates.length > 0 && availableDates.size > 1) return false
   if (normalizedDates.some((date) => !availableDates.has(date))) return false
   const normalizedClocks = canonicalClockCandidates(normalizedWhen)
+  // A shortened model excerpt cannot silently drop a clock or reverse the endpoints.
+  const requestedClocks = [...sourceClockCandidates(actionSource)]
+  const translatedClocks = [...normalizedClocks]
+  if (requestedClocks.some((clock) => !normalizedClocks.has(clock))) return false
+  if (requestedClocks.length === 2 && requestedClocks[0] !== translatedClocks[0]) return false
+  if (/\ball[- ]day\b/iu.test(normalizedWhen) && !/\ball[- ]day\b/iu.test(actionSource))
+    return false
   let availableClocks = sourceClockCandidates(copiedWhen?.text ?? actionSource)
   if ([...normalizedClocks].some((clock) => !availableClocks.has(clock))) {
     const fullSourceClocks = sourceClockCandidates(fullSource)
@@ -900,10 +916,9 @@ function canUseTemporalTranslation(
   return normalizedDates.length + normalizedClocks.size > 0
 }
 
-function canonicalRecurrenceFromSource(source: string): string | null {
+function recurrenceCadence(source: string): string | null {
   if (/\b(?:every weekday|weekdays)\b/iu.test(source)) return 'every weekday'
   if (/\b(?:every day|daily)\b/iu.test(source)) return 'every day'
-  if (/\b(?:every week|weekly)\b/iu.test(source)) return 'every week'
   if (/\b(?:every month|monthly)\b/iu.test(source)) return 'every month'
   if (/\b(?:every year|yearly|annually)\b/iu.test(source)) return 'every year'
   const interval = /\bevery\s+([1-9]\d{0,3})\s+(days?|weeks?|months?|years?)\b/iu.exec(source)
@@ -914,7 +929,14 @@ function canonicalRecurrenceFromSource(source: string): string | null {
     `\\b(${weekdayToken}(?:\\s*(?:,\\s*(?:and\\s+)?|/|&|\\band\\b\\s+)${weekdayToken}){1,6})\\b`,
     'iu'
   ).exec(source)?.[1]
-  if (!list) return null
+  if (!list) {
+    const namedDay =
+      /\b(?:every|weekly on)\s+(mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?\b/iu.exec(
+        source
+      )?.[1]
+    if (namedDay) return `weekly on ${namedDay[0]?.toUpperCase()}${namedDay.slice(1).toLowerCase()}`
+    return /\b(?:every week|weekly)\b/iu.test(source) ? 'every week' : null
+  }
   const tokenMap: Record<string, string> = {
     m: 'Mon',
     mon: 'Mon',
@@ -945,6 +967,26 @@ function canonicalRecurrenceFromSource(source: string): string | null {
     .filter((value): value is string => Boolean(value))
   const unique = [...new Set(days)]
   return unique.length > 1 ? `weekly on ${unique.join(', ')}` : null
+}
+
+function canonicalRecurrenceFromSource(
+  source: string,
+  context?: FlexModelPlanContext
+): string | null {
+  const cadence = recurrenceCadence(source)
+  if (!cadence) return null
+  const count = requestedOccurrences(source)
+  if (count !== null) {
+    if (/\buntil\b/iu.test(source)) return null
+    return normalizeCanonicalRecurrence(`${cadence} for ${count} occurrences`)
+  }
+  const until = /\buntil\s+(.+)$/iu.exec(source)?.[1]
+  if (until) {
+    const dates = [...sourceDateCandidates(until, context)]
+    if (dates.length === 1) return normalizeCanonicalRecurrence(`${cadence} until ${dates[0]}`)
+    if (!sourceClockCandidates(until).size) return null
+  }
+  return normalizeCanonicalRecurrence(cadence)
 }
 
 function fieldApplies(operation: FlexModelAction['operation'], kind: string): boolean {
@@ -1029,6 +1071,8 @@ function compileFlexibleAction(
     : null
   const location = fields.location ? { text: fields.location, kind: 'LOCATION' as const } : null
   const when = normalizedWhen ? { text: normalizedWhen } : null
+  // A normalized model clock must not replace an explicit duration with the default hour.
+  const duration = action.operation === 'event.create' ? findDuration(sourceText, 'for') : null
   const recurrence = normalizedRecurrence ? { text: normalizedRecurrence } : null
   const seriesScope = /\b(?:(?:the\s+)?(?:whole|entire)\s+series|all\s+occurrences)\b/iu.exec(
     sourceText
@@ -1036,6 +1080,7 @@ function compileFlexibleAction(
   const details = [
     title,
     when,
+    duration ? { text: duration.text } : null,
     recurrence,
     location ? { text: 'location' } : null,
     location,
@@ -1164,9 +1209,6 @@ export function groundFlexiblePlan(
       if (!previous || !current || current.start < previous.end) return null
     }
     const whenExcerpt = action.whenText ? exactExcerpt(segment.text, action.whenText) : null
-    const recurrenceExcerpt = action.recurrenceText
-      ? exactExcerpt(segment.text, action.recurrenceText)
-      : null
     const normalizedWhenCandidate = action.normalizedWhenText
       ? normalizeCanonicalWhen(action.normalizedWhenText)
       : null
@@ -1188,12 +1230,10 @@ export function groundFlexiblePlan(
       )
         ? normalizedWhenCandidate
         : null)
-    const normalizedRecurrenceCandidate = action.normalizedRecurrenceText
-      ? normalizeCanonicalRecurrence(action.normalizedRecurrenceText)
-      : null
-    const derivedRecurrence = canonicalRecurrenceFromSource(segment.text)
-    const normalizedRecurrence =
-      derivedRecurrence ?? (recurrenceExcerpt ? normalizedRecurrenceCandidate : null)
+    // A copied word such as "tomorrow" is not evidence for a model-suggested series.
+    const normalizedRecurrence = canonicalRecurrenceFromSource(segment.text, context)
+    if (!normalizedRecurrence && /\b(?:every|weekly|daily|monthly|yearly)\b/iu.test(segment.text))
+      return null
     const translated = Boolean(normalizedWhen || normalizedRecurrence)
     const compiled = translated
       ? compileFlexibleAction(
@@ -2015,7 +2055,14 @@ function mergeClarificationAnswer(
   ) {
     const period = normalizedChoice(option ?? answer).toLocaleUpperCase()
     const parts = splitCalendarRequests(source)
-    if (parts.length > 1) return parts.map((part) => `${part} ${period}`).join('; ')
+    return parts
+      .map((part) => {
+        const point =
+          /(?:\bat\s+|@\s*)(?:1[0-2]|0?[1-9])(?::\d{1,2})?\b(?!:|\s*(?:[ap]\.?m\.?\b|[-–—]|to\b|until\b))/iu
+        if (point.test(part)) return part.replace(point, `$& ${period}`)
+        return /\b\d{1,2}(?::\d{1,2})?\s*[ap]\.?m\b/iu.test(part) ? part : `${part} ${period}`
+      })
+      .join('; ')
   }
   if (
     option &&
@@ -3059,9 +3106,10 @@ export class PersistentAssistantService {
           ambiguity.options.some((option) => normalizedChoice(option) === 'create calendar events')
       )
     const needsCalendarFallback =
-      (!hasDeterministicReminderRangeConversion &&
+      !hasSchedulingAlternatives(routedText, zonedNow.toPlainDate().toString()) &&
+      ((!hasDeterministicReminderRangeConversion &&
         needsFlexiblePlanRepair(routedText, parseResult)) ||
-      requiresMultipleActionCoverage
+        requiresMultipleActionCoverage)
 
     if (needsCalendarFallback && this.calendarFallbackPlanner) {
       trace.fallbackWorkload = 'plan'
@@ -3080,6 +3128,14 @@ export class PersistentAssistantService {
           kind: typedFallbackFailureFromError(error)
         })
       }
+      if (fallbackResult.kind === 'input-too-long')
+        return this.modelInputTooLong(
+          conversation.id,
+          id,
+          request.range,
+          fallbackResult.limit,
+          trace
+        )
       calendarFallbackResult = fallbackResult
       await this.recordFallbackTruncation(trace, this.calendarFallbackPlanner)
       if (fallbackResult.kind === 'cancelled') {
@@ -3087,6 +3143,7 @@ export class PersistentAssistantService {
         return this.respond(conversation.id, id, request.range, {
           kind: 'answer',
           text: 'Stopped that local request. Nothing was changed.',
+          restoreDraft: true,
           relatedEventIds: [],
           relatedReminderIds: [],
           receipt: null
@@ -4369,6 +4426,24 @@ export class PersistentAssistantService {
     }
   }
 
+  private modelInputTooLong(
+    conversationId: string,
+    id: string,
+    range: CalendarSnapshotRequest,
+    limit: number,
+    trace?: MutableAssistantExecutionTrace | null
+  ): AssistantExchange {
+    if (trace) trace.fallbackReason = 'input-too-long'
+    return this.respond(conversationId, id, range, {
+      kind: 'unsupported',
+      text: `The language model can read up to ${limit.toLocaleString('en-US')} characters for this request. Send a shorter section or attach a schedule using the + button. Nothing was changed.`,
+      restoreDraft: true,
+      relatedEventIds: [],
+      relatedReminderIds: [],
+      receipt: null
+    })
+  }
+
   private async generalFallbackAnswer(
     conversationId: string,
     id: string,
@@ -4389,6 +4464,8 @@ export class PersistentAssistantService {
       if (trace) trace.fallbackReason = 'write-claim-rejected'
       return null
     }
+    if (sourceText.length > flexModelInputLimit)
+      return this.modelInputTooLong(conversationId, id, range, flexModelInputLimit, trace)
     const preferences = this.repository.getPreferences()
     const now = Temporal.Now.instant().toZonedDateTimeISO(preferences.timezone)
     const profile = preferences.assistantProfile.memoryEnabled
@@ -4473,6 +4550,7 @@ export class PersistentAssistantService {
         return this.respond(conversationId, id, range, {
           kind: 'answer',
           text: 'Stopped that local response. Nothing was changed.',
+          restoreDraft: true,
           relatedEventIds: [],
           relatedReminderIds: [],
           receipt: null
@@ -5604,12 +5682,15 @@ export class PersistentAssistantService {
           kind: typedFallbackFailureFromError(error)
         })
       }
+      if (fallbackResult.kind === 'input-too-long')
+        return this.modelInputTooLong(conversationId, id, range, fallbackResult.limit, trace)
       if (trace) await this.recordFallbackTruncation(trace, this.calendarFallbackPlanner)
       if (fallbackResult.kind === 'cancelled') {
         if (trace) trace.fallbackReason = 'cancelled'
         return this.respond(conversationId, id, range, {
           kind: 'answer',
           text: 'Stopped that local request. Nothing was changed.',
+          restoreDraft: true,
           relatedEventIds: [],
           relatedReminderIds: [],
           receipt: null
@@ -6355,13 +6436,19 @@ export class PersistentAssistantService {
         const form = eventToForm(event)
         if (command.fields.startUtc && command.fields.endUtc) {
           const start = localParts(command.fields.startUtc, timezone)
-          const end = localParts(command.fields.endUtc, timezone)
+          const allDay = command.fields.allDay ?? false
+          const end = localParts(
+            allDay
+              ? Temporal.Instant.from(command.fields.endUtc).subtract({ nanoseconds: 1 }).toString()
+              : command.fields.endUtc,
+            timezone
+          )
           form.startDate = start.date
-          form.startTime = start.time
+          form.startTime = allDay ? null : start.time
           form.endDate = end.date
-          form.endTime = end.time
+          form.endTime = allDay ? null : end.time
           form.timezone = timezone
-          form.allDay = command.fields.allDay ?? false
+          form.allDay = allDay
         }
         if (command.fields.title) form.title = command.fields.title
         if (command.fields.description !== null) form.description = command.fields.description
@@ -6439,7 +6526,7 @@ export class PersistentAssistantService {
             : 'Create'
         const timing = payload.form.allDay
           ? `${payload.form.startDate}${payload.form.endDate === payload.form.startDate ? '' : ` through ${payload.form.endDate}`}`
-          : `${payload.form.startDate} at ${payload.form.startTime}–${payload.form.endTime}`
+          : `${payload.form.startDate} at ${payload.form.startTime}–${payload.form.endDate === payload.form.startDate ? '' : payload.form.endDate + ' at '}${payload.form.endTime}`
         return `${action} “${payload.form.title}” on ${timing}${recurrenceLabel(payload.form.recurrence)}.`
       }
       case 'event-delete':
@@ -6484,6 +6571,24 @@ export class PersistentAssistantService {
       this.repository.listReminders().map((reminder) => reminder.id)
     )
     try {
+      const changes =
+        proposal.payload.kind === 'batch'
+          ? proposal.payload.items
+          : proposal.payload.kind === 'bulk-delete'
+            ? []
+            : [proposal.payload]
+      for (const change of changes) {
+        const targetId = 'form' in change ? change.form.id : change.id
+        if (!targetId) continue
+        const current = change.kind.startsWith('event-')
+          ? this.repository.getEvent(targetId)
+          : this.repository.getReminder(targetId)
+        if (!current || Date.parse(current.updatedAt) > Date.parse(proposal.createdAt)) {
+          throw new Error(
+            'An item changed after this preview was prepared. Ask for the change again to review the latest details.'
+          )
+        }
+      }
       switch (proposal.payload.kind) {
         case 'event-save':
           result = this.calendar.saveEvent(proposal.payload.form, range, {

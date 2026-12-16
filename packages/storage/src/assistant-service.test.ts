@@ -78,6 +78,240 @@ function conversationalPlanner(
 }
 
 describe('PersistentAssistantService', () => {
+  it('keeps an oversized model request editable without calling the provider or saving anything', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const plan = vi.fn(async () => null)
+      const chat = vi.fn(async () => 'Unexpected response')
+      const assistant = new PersistentAssistantService(repository, null, null, null, null, {
+        plan,
+        chat
+      })
+      const result = await assistant.send({
+        conversationId: null,
+        text: 'Could you explain the following passage? ' + 'word '.repeat(810),
+        range
+      })
+      expect(result.response).toMatchObject({ kind: 'unsupported', restoreDraft: true })
+      expect(result.response.text).toContain('4,000 characters')
+      expect(result.conversation.activeProposal).toBeNull()
+      expect(plan).not.toHaveBeenCalled()
+      expect(chat).not.toHaveBeenCalled()
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('resolves elapsed reminders across midnight, waits for review and undoes the save', async () => {
+    vi.setSystemTime(new Date('2026-08-24T04:54:30.000Z'))
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const assistant = new PersistentAssistantService(repository)
+      const preview = await assistant.send({
+        conversationId: null,
+        text: 'Remind me in fifteen minutes to check the oven',
+        range
+      })
+      expect(repository.listReminders()).toEqual([])
+      const proposal = preview.conversation.activeProposal!
+      expect(proposal.payload).toMatchObject({
+        kind: 'reminder-save',
+        form: { title: 'check the oven', dueDate: '2026-08-24', dueTime: '00:10' }
+      })
+      assistant.confirm({ proposalId: proposal.id, range })
+      expect(repository.listReminders()[0]?.dueAtUtc).toBe('2026-08-24T05:10:00.000Z')
+      await assistant.send({ conversationId: null, text: 'undo', range })
+      expect(repository.listReminders()).toEqual([])
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('reports the planner-specific limit and never submits the truncated action as chat', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const planCalendar = vi.fn(async () => ({ kind: 'input-too-long' as const, limit: 2000 }))
+      const respondGeneral = vi.fn(async () => ({ kind: 'unavailable' as const }))
+      const assistant = new PersistentAssistantService(repository, null, null, null, null, {
+        calendarPlanner: { planCalendar },
+        generalResponder: { respondGeneral }
+      })
+      const result = await assistant.send({
+        conversationId: null,
+        text: 'Could you add guitar practice for the ninth day of September at half past two in the afternoon?',
+        range
+      })
+      expect(planCalendar).toHaveBeenCalledOnce()
+      expect(respondGeneral).not.toHaveBeenCalled()
+      expect(result.response.text).toContain('2,000 characters')
+      expect(result.response.restoreDraft).toBe(true)
+      expect(result.conversation.activeProposal).toBeNull()
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('uses a precise duration across midnight and retains the explicit location', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const plan = vi.fn(async () => null)
+      const assistant = new PersistentAssistantService(repository, null, null, null, null, { plan })
+      const preview = await assistant.send({
+        conversationId: null,
+        text: 'Schedule team sync tomorrow at 11:45 PM at Main Street Clinic for 30 minutes',
+        range
+      })
+      expect(preview.conversation.activeProposal?.payload).toMatchObject({
+        kind: 'event-save',
+        form: {
+          title: 'team sync',
+          startDate: '2026-08-24',
+          startTime: '23:45',
+          endDate: '2026-08-25',
+          endTime: '00:15',
+          location: 'Main Street Clinic'
+        }
+      })
+      expect(plan).not.toHaveBeenCalled()
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('attaches a quick PM reply to the clock even when the date comes last', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const assistant = new PersistentAssistantService(repository)
+      const first = await assistant.send({
+        conversationId: null,
+        text: 'Remind me to walk at 3:30 tomorrow',
+        range
+      })
+      expect(first.response.kind).toBe('clarification')
+      const next = await assistant.send({
+        conversationId: first.conversation.id,
+        text: 'PM',
+        range
+      })
+      expect(next.conversation.activeProposal?.payload).toMatchObject({
+        kind: 'reminder-save',
+        form: { title: 'walk', dueTime: '15:30', dueDate: '2026-08-24' }
+      })
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('does not overwrite edits made while an assistant preview is open', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const calendar = new PersistentCalendarService(repository)
+      const form = overlappingEvent('Review session', '08:00', '09:30')
+      calendar.saveEvent(form, range)
+      const assistant = new PersistentAssistantService(repository)
+      const preview = await assistant.send({
+        conversationId: null,
+        text: 'Move Review session to September 4',
+        range
+      })
+      vi.setSystemTime(new Date('2026-08-23T17:02:00.000Z'))
+      calendar.saveEvent(
+        { ...form, id: repository.listEvents()[0]!.id, location: 'Studio A' },
+        range
+      )
+      const result = assistant.confirm({
+        proposalId: preview.conversation.activeProposal!.id,
+        range
+      })
+      expect(result.response.kind).toBe('error')
+      expect(repository.listEvents()[0]).toMatchObject({
+        location: 'Studio A',
+        startUtc: '2026-09-02T13:00:00.000Z'
+      })
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('grounds relative weekdays and rejects model-only recurrences, shortened ranges and alternative times', () => {
+    const context = {
+      currentLocalDateTime: '2026-08-23T12:00',
+      timezone: 'America/Chicago',
+      locale: 'en-US'
+    }
+    const translate = (sourceText: string, whenText: string, normalizedWhenText: string) =>
+      groundFlexiblePlan(
+        sourceText,
+        {
+          actions: [
+            {
+              operation: 'event.create',
+              titleText: 'Lunch',
+              sourceText,
+              whenText,
+              normalizedWhenText,
+              recurrenceText: 'Lunch',
+              normalizedRecurrenceText: 'every week'
+            }
+          ]
+        },
+        context
+      )?.[0]
+    expect(
+      translate('Lunch Friday at 1 PM', 'Friday at 1 PM', '2026-08-28 at 1:00 PM')?.parserText
+    ).toBe('Lunch 2026-08-28 at 1:00 PM')
+    expect(
+      translate('Lunch Friday at 1 PM for 45 minutes', 'Friday at 1 PM', '2026-08-28 at 1:00 PM')
+        ?.parserText
+    ).toBe('Lunch 2026-08-28 at 1:00 PM for 45 minutes')
+    expect(
+      translate(
+        'Lunch day after tomorrow at 1 PM',
+        'day after tomorrow at 1 PM',
+        '2026-08-24 at 1:00 PM'
+      )?.translated
+    ).toBe(false)
+    expect(
+      translate('Lunch tomorrow from 1 PM to 3 PM', 'tomorrow from 1 PM', '2026-08-24 at 1:00 PM')
+        ?.translated
+    ).toBe(false)
+    expect(
+      translate('Lunch tomorrow at 1 PM or 3 PM', 'tomorrow at 1 PM', '2026-08-24 at 1:00 PM')
+        ?.translated
+    ).toBe(false)
+    expect(
+      translate(
+        'Lunch tomorrow at quarter to 12 PM',
+        'tomorrow at quarter to 12 PM',
+        '2026-08-24 at 11:45 PM'
+      )?.parserText
+    ).toBe('Lunch 2026-08-24 at 11:45 AM')
+  })
+  it('leaves conflicting dates for clarification without asking a model to choose one', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const plan = vi.fn(async () => null)
+      const assistant = new PersistentAssistantService(repository, null, null, null, null, { plan })
+      const alternatives = await assistant.send({
+        conversationId: null,
+        text: 'Schedule a run today or tomorrow at 6 PM',
+        range
+      })
+      expect(alternatives.conversation.activeProposal).toBeNull()
+      expect(alternatives.response.text).toContain('one option')
+      expect(plan).not.toHaveBeenCalled()
+      const inverted = await assistant.send({
+        conversationId: null,
+        text: 'Remind me to exercise every Friday at 5 PM until Monday',
+        range
+      })
+      expect(inverted.conversation.activeProposal).toBeNull()
+      expect(inverted.response.text).toContain('before the first occurrence')
+    } finally {
+      repository.close()
+    }
+  })
+
   it('creates, confirms, lists and undoes a reminder with no due date', async () => {
     const repository = new SqliteCalendarRepository(':memory:')
     try {

@@ -2,13 +2,18 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode
 } from 'react'
-import type { AssistantProposalPayload, CalendarSnapshot } from '@remind-me/contracts'
+import {
+  maximumVoiceDurationSeconds,
+  type AssistantProposalPayload,
+  type CalendarSnapshot
+} from '@remind-me/contracts'
 import { useAssistantStore } from '../store/assistant-store'
 import { useCalendarStore } from '../store/calendar-store'
 import { useVoiceStore } from '../store/voice-store'
@@ -16,6 +21,8 @@ import type { EditorRequest } from './editors'
 import { shouldSubmitComposerKey } from './composer-keyboard'
 import { focusComposerAtEnd } from './composer-focus'
 import { assistantSuggestions } from './assistant-prompts'
+import { proposalDetails } from './proposal-details'
+import { agendaReply } from './assistant-agenda'
 
 type EditableProposalPayload = Extract<
   AssistantProposalPayload,
@@ -51,6 +58,19 @@ function bulkDeletePreview(
 function compactClarificationLabel(option: string): string {
   if (option.toLocaleLowerCase() === 'create calendar events') return 'Create event'
   return option
+}
+
+function WaitingTime(): ReactNode {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const started = performance.now()
+    const timer = window.setInterval(() => {
+      setSeconds(Math.floor((performance.now() - started) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  // Don't announce a ticking timer over the activity status for assistive technology.
+  return seconds >= 3 ? <small aria-hidden="true">{seconds}s</small> : null
 }
 
 export function AssistantPanel({
@@ -93,10 +113,12 @@ export function AssistantPanel({
   const rateReply = useAssistantStore((state) => state.rateReply)
   const clearError = useAssistantStore((state) => state.clearError)
   const snapshot = useCalendarStore((state) => state.snapshot)
+  const agenda = useMemo(() => agendaReply(conversation, snapshot), [conversation, snapshot])
   const timelineRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const focusRequestRef = useRef(0)
   const [clearArmed, setClearArmed] = useState(false)
+  const [earlierTurns, setEarlierTurns] = useState(0)
   const [onlineEnabled, setOnlineEnabled] = useState(false)
   const voiceState = useVoiceStore((state) => state.state)
   const voiceRuntime = useVoiceStore((state) => state.runtime)
@@ -111,6 +133,8 @@ export function AssistantPanel({
   const stopVoice = useVoiceStore((state) => state.stop)
   const cancelVoice = useVoiceStore((state) => state.cancel)
   const clearVoiceReady = useVoiceStore((state) => state.clearReady)
+  const voiceActive = ['requesting', 'recording', 'transcribing'].includes(voiceState)
+  const actionPending = busy || voiceActive || loading
 
   const requestComposerFocus = useCallback((): void => {
     const request = ++focusRequestRef.current
@@ -192,6 +216,7 @@ export function AssistantPanel({
 
   function submit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault()
+    if (actionPending) return
     void send().then((sent) => {
       if (sent) clearVoiceReady()
     })
@@ -207,8 +232,8 @@ export function AssistantPanel({
     ) {
       return
     }
-    if (busy) return
     event.preventDefault()
+    if (actionPending) return
     event.currentTarget.form?.requestSubmit()
   }
 
@@ -232,6 +257,7 @@ export function AssistantPanel({
         clearVoiceReady()
       }
       await clearConversation()
+      setEarlierTurns(0)
     } finally {
       requestComposerFocus()
     }
@@ -266,6 +292,9 @@ export function AssistantPanel({
   }
 
   const proposal = conversation?.activeProposal
+  const details = proposal
+    ? proposalDetails(proposal, snapshot?.preferences.locale ?? 'en-US')
+    : null
   const bulkClearPayload = proposal?.payload.kind === 'bulk-delete' ? proposal.payload : null
   const bulkClearCount = bulkClearPayload
     ? bulkClearPayload.eventIds.length + bulkClearPayload.reminderIds.length
@@ -274,8 +303,19 @@ export function AssistantPanel({
   const compact = mode === 'compact'
   const tiny = compact && compactVariant === 'tiny'
   const pendingClarification = conversation?.dialogueState.pendingClarification ?? null
+  const visibleCount = (tiny ? 1 : compact ? 8 : mode === 'sidebar' ? 16 : 24) + earlierTurns
   const visibleTurns =
-    conversation?.turns.slice(tiny ? -1 : compact ? -8 : mode === 'sidebar' ? -16 : -24) ?? []
+    conversation?.turns
+      .slice(-visibleCount)
+      .filter(
+        (turn) =>
+          !(
+            proposal &&
+            turn.role === 'assistant' &&
+            turn.requestId === proposal.requestId &&
+            turn.text.includes(proposal.summary)
+          )
+      ) ?? []
   const headingId = `assistant-heading-${mode}`
   const inputId = `assistant-input-${mode}`
   const activityLabel =
@@ -310,7 +350,7 @@ export function AssistantPanel({
               {compact
                 ? 'Ask from right here'
                 : mode === 'sidebar'
-                  ? 'Your calendar, listening'
+                  ? 'Ask your calendar'
                   : 'Talk through your time'}
             </h2>
             <p>
@@ -321,8 +361,8 @@ export function AssistantPanel({
                     ? 'Ask, add, move, or remove plans.'
                     : 'Ask a question or make a reviewed calendar change without opening the full app.'
                   : mode === 'sidebar'
-                    ? 'Ask naturally about any day. Answers use your private on-device calendar, and changes always wait for review.'
-                    : 'Ask naturally. Every answer comes from your on-device calendar, and every change waits for your review.'}
+                    ? 'Check a day, set a reminder, or move a plan.'
+                    : 'Ask about your schedule or describe a change. Review the details before saving.'}
             </p>
           </div>
           <div className="assistant-header-actions">
@@ -361,6 +401,7 @@ export function AssistantPanel({
               <button
                 key={suggestion}
                 type="button"
+                disabled={actionPending || Boolean(composer.trim())}
                 onClick={() => {
                   setClearArmed(false)
                   setComposer(suggestion)
@@ -375,15 +416,30 @@ export function AssistantPanel({
         {!compact ? (
           <div className="assistant-context-strip" aria-label="Assistant privacy and safety">
             <span>
-              <i aria-hidden="true" />{' '}
-              {onlineEnabled ? 'Online assistance enabled' : 'Ready on device'}
+              <i aria-hidden="true" /> {onlineEnabled ? 'Online assistance enabled' : 'On device'}
             </span>
-            <span>Calendar-aware answers</span>
-            <span>Review before changes</span>
+            <span>{proposal ? 'Waiting for your review' : 'Review before saving'}</span>
           </div>
         ) : null}
 
         <div className="conversation-timeline" ref={timelineRef} aria-live="polite">
+          {!tiny && (conversation?.turns.length ?? 0) > visibleCount ? (
+            <button
+              className="earlier-turns"
+              type="button"
+              onClick={() => {
+                const timeline = timelineRef.current
+                const previous = timeline?.scrollHeight ?? 0
+                const top = timeline?.scrollTop ?? 0
+                setEarlierTurns((count) => count + 24)
+                requestAnimationFrame(() => {
+                  if (timeline) timeline.scrollTop = top + timeline.scrollHeight - previous
+                })
+              }}
+            >
+              Show earlier messages
+            </button>
+          ) : null}
           {loading && visibleTurns.length === 0 ? (
             <article
               className="conversation-turn assistant-turn thinking-turn"
@@ -401,7 +457,7 @@ export function AssistantPanel({
               </div>
             </article>
           ) : null}
-          {!loading && visibleTurns.length === 0 && !pendingMessage && !busy ? (
+          {!loading && visibleTurns.length === 0 && !pendingMessage && !busy && !proposal ? (
             <article className="conversation-turn assistant-turn assistant-welcome-turn">
               <span className="turn-author">Remind Me</span>
               <p>
@@ -417,14 +473,29 @@ export function AssistantPanel({
               key={turn.id}
             >
               <span className="turn-author">{turn.role === 'user' ? 'You' : 'Remind Me'}</span>
-              <p>{turn.text}</p>
+              {agenda?.turnId === turn.id && !tiny ? (
+                <ol className="assistant-agenda" aria-label="Your schedule">
+                  {agenda.rows.map((row, index) => (
+                    <li key={row.key}>
+                      {agenda.rows[index - 1]?.day !== row.day ? <strong>{row.day}</strong> : null}
+                      <span>{row.time}</span>
+                      <div>
+                        {row.title}
+                        {row.reminder ? <small>Reminder</small> : null}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p>{turn.text}</p>
+              )}
               {!compact &&
               turn.role === 'assistant' &&
               turn.requestId &&
               feedbackEligibleRequestIds.includes(turn.requestId) ? (
                 <div className="reply-feedback" aria-label="Rate this reply">
                   <span>
-                    {replyRatings[turn.requestId] ? 'Saved locally' : 'Help me tune my voice'}
+                    {replyRatings[turn.requestId] ? 'Saved locally' : 'Was this helpful?'}
                   </span>
                   <button
                     type="button"
@@ -492,6 +563,7 @@ export function AssistantPanel({
                   <i />
                 </span>
                 <span>{activityLabel}</span>
+                {streamId ? <WaitingTime key={streamId} /> : null}
               </div>
               {streamId ? (
                 <button
@@ -506,7 +578,7 @@ export function AssistantPanel({
             </article>
           ) : null}
 
-          {!busy && !proposal && pendingClarification?.options.length ? (
+          {!actionPending && !proposal && pendingClarification?.options.length ? (
             <div className="clarification-actions" role="group" aria-label="Quick replies">
               {pendingClarification.options.map((option) => (
                 <button type="button" key={option} onClick={() => void send(option)}>
@@ -525,30 +597,40 @@ export function AssistantPanel({
             </div>
           ) : null}
 
-          {proposal ? (
+          {proposal && details ? (
             <article className="proposal-card" aria-label="Calendar change awaiting review">
               <div className="proposal-heading">
                 <span className="proposal-icon" aria-hidden="true">
-                  ✓
+                  {proposal.risk === 'destructive' ? '!' : '✎'}
                 </span>
                 <div>
-                  <span className="turn-author">Review before saving</span>
-                  <h3>{proposal.summary}</h3>
+                  <span className="turn-author">{details.action}</span>
+                  <h3>{details.title}</h3>
                 </div>
                 <span className="risk-chip" data-risk={proposal.risk}>
                   {bulkClearPayload
                     ? 'bulk delete'
                     : proposal.risk === 'destructive'
                       ? 'destructive'
-                      : 'local preview'}
+                      : 'Unsaved'}
                 </span>
               </div>
+              {details.rows.length ? (
+                <dl className="proposal-details">
+                  {details.rows.map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
               <p className="proposal-note">
                 {bulkClearPayload
                   ? `Nothing has changed yet. The exact ${bulkClearCount} ${bulkClearCount === 1 ? 'item' : 'items'} will be checked again and deleted as one undoable action.`
                   : proposal.payload.kind === 'batch'
-                    ? 'Nothing has changed yet. Ask about a numbered item, check for conflicts, or revise it in chat.'
-                    : 'Nothing has changed yet. Ask for details, check for conflicts, or revise it in chat.'}
+                    ? 'Ask about a numbered item or revise it in chat before saving.'
+                    : 'You can ask about conflicts or revise this in chat.'}
               </p>
               {proposal.payload.kind === 'batch' ? (
                 <ol className="proposal-batch-list">
@@ -568,7 +650,7 @@ export function AssistantPanel({
                 <button
                   className="secondary-button"
                   type="button"
-                  disabled={busy}
+                  disabled={actionPending}
                   onClick={() => void reject(proposal.id)}
                 >
                   Cancel
@@ -577,7 +659,7 @@ export function AssistantPanel({
                   <button
                     className="secondary-button"
                     type="button"
-                    disabled={busy}
+                    disabled={actionPending}
                     onClick={() => void editProposal()}
                   >
                     {tiny ? 'Edit' : 'Edit details'}
@@ -586,10 +668,10 @@ export function AssistantPanel({
                 <button
                   className={proposal.risk === 'destructive' ? 'danger-button' : 'retro-button'}
                   type="button"
-                  disabled={busy}
+                  disabled={actionPending}
                   onClick={() => void confirm(proposal.id)}
                 >
-                  {busy
+                  {activity === 'applying'
                     ? 'Applying…'
                     : bulkClearPayload
                       ? tiny
@@ -635,9 +717,13 @@ export function AssistantPanel({
               <>
                 <span className="recording-dot" aria-hidden="true" />
                 <div>
-                  <strong>Listening · {Math.floor(voiceDurationMs / 1000)}s</strong>
+                  <strong>
+                    Listening ·{' '}
+                    {Math.min(maximumVoiceDurationSeconds, Math.floor(voiceDurationMs / 1000))} /{' '}
+                    {maximumVoiceDurationSeconds}s
+                  </strong>
                   <small className="voice-live-transcript" aria-live="polite">
-                    {liveTranscript || 'Your words will appear here as you speak…'}
+                    {liveTranscript || 'Tap stop to add your words to the draft.'}
                   </small>
                 </div>
                 <span className="voice-meter" aria-label="Microphone level">
@@ -672,13 +758,11 @@ export function AssistantPanel({
                   ✓
                 </span>
                 <div>
-                  <strong>Transcript ready—edit anything, then send</strong>
+                  <strong>Transcript ready to edit</strong>
                   <small>
-                    {Math.round(voiceResult.audioDurationMs / 100) / 10}s of audio ·{' '}
-                    {voiceResult.processingDurationMs}ms locally
                     {voiceResult.confidence !== null && voiceResult.confidence < 0.72
-                      ? ' · worth a quick check'
-                      : ''}
+                      ? 'Some words were unclear. Check names and times before sending.'
+                      : 'Check the wording, then send when ready.'}
                   </small>
                 </div>
                 <button type="button" className="voice-cancel" onClick={clearVoiceReady}>
@@ -713,7 +797,7 @@ export function AssistantPanel({
           <button
             className="composer-icon-button"
             type="button"
-            disabled={busy || ['requesting', 'recording', 'transcribing'].includes(voiceState)}
+            disabled={actionPending}
             aria-label="Create plans from an image or PDF"
             title="Create plans from an image or PDF"
             onClick={onOpenDocument}
@@ -721,7 +805,7 @@ export function AssistantPanel({
             +
           </button>
           <label className="visually-hidden" htmlFor={inputId}>
-            Message your local calendar assistant
+            Message your calendar assistant
           </label>
           <textarea
             ref={inputRef}
@@ -779,7 +863,7 @@ export function AssistantPanel({
           <button
             className="send-button"
             type="submit"
-            disabled={busy || !composer.trim()}
+            disabled={actionPending || !composer.trim()}
             aria-label={compact ? 'Send message' : undefined}
           >
             {busy
@@ -796,12 +880,14 @@ export function AssistantPanel({
         {!compact ? (
           <div className="assistant-footnote">
             <span>
-              RemindCore understanding · RemindSpeak replies · validated IR · local SQLite
+              {voiceRuntime?.available === false
+                ? 'Voice unavailable · Type or attach a file'
+                : 'Enter to send · Shift+Enter for a new line'}
             </span>
             <button
               type="button"
               data-armed={clearArmed}
-              disabled={busy}
+              disabled={busy || loading || !conversation}
               aria-label={
                 clearArmed ? 'Confirm clearing this conversation' : 'Clear this local conversation'
               }

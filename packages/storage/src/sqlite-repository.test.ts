@@ -576,6 +576,45 @@ describe('SqliteCalendarRepository', () => {
       const completed = service.completeReminder(reminder.id, range).snapshot.reminders[0]
       expect(completed?.status).toBe('completed')
       expect(completed?.completedAt).not.toBeNull()
+      const updated = service.saveReminder(
+        { ...reminderForm, id: reminder.id, title: 'Updated herbs' },
+        range
+      )
+      expect(updated.snapshot.reminders[0]).toMatchObject({
+        status: 'completed',
+        completedAt: completed?.completedAt
+      })
+      expect(() => service.completeReminder(reminder.id, range)).toThrow(/already complete/iu)
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('advances to a later day in the same month for a twice-monthly reminder', () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const calendar = new PersistentCalendarService(repository)
+      const saved = calendar.saveReminder(
+        {
+          ...reminderForm,
+          dueDate: '2026-03-01',
+          recurrence: {
+            frequency: 'monthly',
+            interval: 1,
+            byMonthDay: [1, 15],
+            byWeekday: [],
+            end: { kind: 'never' }
+          }
+        },
+        range
+      )
+      const id = saved.snapshot.reminders[0]!.id
+      expect(calendar.completeReminder(id, range).snapshot.reminders[0]?.dueAtUtc).toBe(
+        '2026-03-15T13:15:00.000Z'
+      )
+      expect(calendar.completeReminder(id, range).snapshot.reminders[0]?.dueAtUtc).toBe(
+        '2026-04-01T13:15:00.000Z'
+      )
     } finally {
       repository.close()
     }

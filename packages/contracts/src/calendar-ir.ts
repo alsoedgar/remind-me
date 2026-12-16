@@ -95,11 +95,19 @@ export const temporalWindowSchema = z
   .object({
     start: temporalPointSchema,
     end: temporalPointSchema.nullable(),
+    durationMinutes: z.number().int().positive().max(10_080).optional(),
     allDay: z.boolean(),
     timezone: ianaTimeZoneSchema.nullable()
   })
   .strict()
   .superRefine((window, context) => {
+    if (window.durationMinutes !== undefined && (window.allDay || window.end !== null)) {
+      context.addIssue({
+        code: 'custom',
+        message: 'A duration requires a timed start with no explicit end',
+        path: ['durationMinutes']
+      })
+    }
     if (!window.allDay && window.start.time === null) {
       context.addIssue({
         code: 'custom',

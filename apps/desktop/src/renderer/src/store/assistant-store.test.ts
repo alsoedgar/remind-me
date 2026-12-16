@@ -95,6 +95,25 @@ describe('assistant optimistic conversation state', () => {
     })
   })
 
+  it('recovers an interrupted message without overwriting newer text or a draft behind a quick reply', async () => {
+    const interrupted = answerExchange()
+    interrupted.response.restoreDraft = true
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { remindMe: { sendAssistantMessage: async () => interrupted } }
+    })
+    const { setComposer, send } = useAssistantStore.getState()
+    setComposer('First draft\n')
+    await send()
+    expect(useAssistantStore.getState().composer).toBe('First draft\n')
+    const pending = send()
+    setComposer('New draft')
+    await pending
+    expect(useAssistantStore.getState().composer).toBe('New draft')
+    await send('PM')
+    expect(useAssistantStore.getState().composer).toBe('New draft')
+  })
+
   it('keeps thinking until the first local token and then forms the reply live', async () => {
     const response = deferred<AssistantExchange>()
     let listener: (event: AssistantStreamEvent) => void = () => undefined

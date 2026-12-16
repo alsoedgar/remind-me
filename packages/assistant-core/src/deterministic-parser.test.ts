@@ -90,7 +90,15 @@ describe('deterministic calendar parser', () => {
   )
 
   it.each([
-    'in 2 hours',
+    'in 0 minutes',
+    'in 90 seconds',
+    'today or tomorrow at 6 PM',
+    'tomorrow at 3 PM or 4 PM',
+    'every 400 days at 9 AM',
+    'daily at 9 AM for 20000 occurrences',
+    'daily at 9 AM until next month',
+    'in 2 hours tomorrow',
+    'in 10 minutes or 20 minutes',
     'next week',
     'when I get home',
     'on February 30',
@@ -98,6 +106,85 @@ describe('deterministic calendar parser', () => {
     'on 2026-02-30'
   ])('asks about unresolved timing instead of silently dropping %s', (timing) => {
     expect(parse(`Remind me to call Mom ${timing}`).operation).toBe('assistant.clarify')
+  })
+
+  it.each([
+    ['Remind me to call Mom in 2 hours', 'call Mom', '14:00'],
+    ['Remind me in 15 minutes to check the oven', 'check the oven', '12:15'],
+    ['Remind me to put away groceries in twenty five minutes', 'put away groceries', '12:25'],
+    ['Remind me to stretch in an hour and a half', 'stretch', '13:30'],
+    ['Remind me tomorrow morning to call Mom at 9:00 AM', 'call Mom', '09:00'],
+    ['Remind me to call Pat at 7 tonight', 'call Pat', '19:00']
+  ])(
+    'resolves the exact reminder and keeps timing out of the title for %s',
+    (text, title, time) => {
+      const draft = parse(text)
+      expect(draft.operation).toBe('reminder.create')
+      expect(draft.fields.title?.value).toBe(title)
+      expect(draft.fields.when?.value.start.time).toBe(time)
+    }
+  )
+
+  it('selects the next future daily or weekday reminder when no start date is given', () => {
+    for (const cadence of ['every weekday', 'daily', 'every day']) {
+      const draft = parse(`Remind me to drink water ${cadence} at 8 AM`)
+      expect(draft.fields.when?.value.start).toEqual({
+        date: { kind: 'absolute', date: '2026-08-24' },
+        time: '08:00'
+      })
+      expect(draft.recurrence?.frequency).toBe(cadence === 'every weekday' ? 'weekly' : 'daily')
+    }
+  })
+
+  it('keeps the explicit year in short ranges and distinguishes dates from clock ranges', () => {
+    const span = parse('Add conference January 3–5, 2028').fields.when!.value
+    expect(span.start.date).toEqual({ kind: 'absolute', date: '2028-01-03' })
+    expect(span.end?.date).toEqual({ kind: 'absolute', date: '2028-01-05' })
+    const lunch = parse('Add lunch tomorrow from 11:30–12:30pm').fields.when!.value
+    expect(lunch.start.time).toBe('11:30')
+    expect(lunch.end?.time).toBe('12:30')
+  })
+
+  it('uses the local date for calendar delays and preserves a title that contains a day part', () => {
+    const draft = parse('Remind me in two days to call Mom at 7 PM')
+    expect(draft.fields.title?.value).toBe('call Mom')
+    expect(draft.fields.when?.value.start).toEqual({
+      date: { kind: 'relative-day', offset: 2 },
+      time: '19:00'
+    })
+    expect(parse('Schedule morning run Friday at 7 AM').fields.title?.value).toBe('morning run')
+    const call = parse('Schedule a call Friday at 11 AM for 15 minutes at Town Hall')
+    expect(call.fields.location?.value).toBe('Town Hall')
+    expect(call.fields.when?.value.durationMinutes).toBe(15)
+  })
+
+  it('separates recurrence starts, repeat limits and weekdays', () => {
+    const daily = parse('Remind me to stretch every 2 days at 6 PM until August 30')
+    expect(daily.fields.when?.value.start.date).toEqual({ kind: 'absolute', date: '2026-08-23' })
+    expect(daily.recurrence).toMatchObject({
+      frequency: 'daily',
+      interval: 2,
+      end: { kind: 'until', date: '2026-08-30' }
+    })
+    const weekly = parse('Schedule training every other Monday at 9 AM until Friday')
+    expect(weekly.recurrence).toMatchObject({
+      frequency: 'weekly',
+      interval: 2,
+      byWeekday: ['monday'],
+      end: { kind: 'until', date: '2026-08-28' }
+    })
+    expect(parse('Remind me to walk daily at 7 AM for five occurrences').recurrence?.end).toEqual({
+      kind: 'count',
+      count: 5
+    })
+    expect(parse('Remind me to walk daily at 7').ambiguities[0]?.options).toEqual(['AM', 'PM'])
+  })
+
+  it('uses a specific clock instead of the whole day part', () => {
+    const draft = parse('Remind me to walk tomorrow morning at 7')
+    expect(draft.fields.when?.value.start.time).toBe('07:00')
+    expect(draft.fields.when?.value.end).toBeNull()
+    expect(parse('Am I free tomorrow morning at 10?').fields.when?.value.start.time).toBe('10:00')
   })
 
   it('lets a user choose no due date while answering a reminder question', () => {

@@ -29,7 +29,6 @@ interface VoiceStore {
 
 let recorder: VoiceRecorder | null = null
 let activeJobId: string | null = null
-let requestGeneration = 0
 let appendChain: Promise<void> = Promise.resolve()
 let appendError: unknown = null
 
@@ -69,10 +68,9 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
   },
 
   start: async () => {
-    if (['requesting', 'recording', 'transcribing'].includes(get().state)) return
-    requestGeneration += 1
-    const generation = requestGeneration
-    activeJobId = makeJobId()
+    if (get().warming || ['requesting', 'recording', 'transcribing'].includes(get().state)) return
+    const jobId = makeJobId()
+    activeJobId = jobId
     const nextRecorder = new VoiceRecorder()
     recorder = nextRecorder
     set({
@@ -85,30 +83,40 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
       error: null
     })
     try {
-      await window.remindMe.startVoiceStream({ jobId: activeJobId, sampleRate: 16_000 })
+      await window.remindMe.startVoiceStream({ jobId, sampleRate: 16_000 })
+      if (activeJobId !== jobId) {
+        await window.remindMe.cancelVoiceTranscription(jobId).catch(() => undefined)
+        return
+      }
       appendChain = Promise.resolve()
       appendError = null
       await nextRecorder.start({
-        onLevel: (level) => set({ level }),
-        onDuration: (durationMs) => set({ durationMs }),
-        onMaximumDuration: () => void get().stop(),
+        onLevel: (level) => {
+          if (activeJobId === jobId) set({ level })
+        },
+        onDuration: (durationMs) => {
+          if (activeJobId === jobId) set({ durationMs })
+        },
+        onMaximumDuration: () => {
+          if (activeJobId === jobId) void get().stop()
+        },
         onChunk: (samples) => {
-          const jobId = activeJobId
-          if (!jobId || generation !== requestGeneration) return
+          if (activeJobId !== jobId || appendError) return
           const buffer = samples.buffer.slice(
             samples.byteOffset,
             samples.byteOffset + samples.byteLength
           ) as ArrayBuffer
           appendChain = appendChain
             .then(async () => {
+              if (activeJobId !== jobId || appendError) return
               await window.remindMe.appendVoiceStream({ jobId, samples: buffer })
             })
             .catch((error) => {
-              appendError = error
+              if (activeJobId === jobId) appendError = error
             })
         }
       })
-      if (generation !== requestGeneration) {
+      if (activeJobId !== jobId) {
         nextRecorder.cancel()
         if (recorder === nextRecorder) recorder = null
         return
@@ -117,9 +125,8 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
     } catch (error) {
       nextRecorder.cancel()
       if (recorder === nextRecorder) recorder = null
-      if (generation !== requestGeneration) return
-      if (activeJobId)
-        void window.remindMe.cancelVoiceTranscription(activeJobId).catch(() => undefined)
+      if (activeJobId !== jobId) return
+      void window.remindMe.cancelVoiceTranscription(jobId).catch(() => undefined)
       activeJobId = null
       set({ state: 'error', error: friendlyVoiceError(error), level: 0 })
     }
@@ -129,6 +136,7 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
     if (get().state !== 'recording' || !recorder || !activeJobId) return
     const jobId = activeJobId
     const currentRecorder = recorder
+    set({ state: 'transcribing', level: 0, progress: null })
     try {
       const recording = await currentRecorder.stop()
       if (recorder === currentRecorder) recorder = null
@@ -136,42 +144,56 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
       if (recording.samples.length < 4_000) {
         throw new Error('That recording was too short. Hold for a moment and speak naturally.')
       }
-      set({ state: 'transcribing', level: 0, durationMs: recording.durationMs })
+      set({ durationMs: recording.durationMs })
       await appendChain
+      if (activeJobId !== jobId) return
+      let liveResult: VoiceTranscriptionResult | null = null
       if (appendError) {
         await window.remindMe.cancelVoiceTranscription(jobId).catch(() => undefined)
       } else {
-        await window.remindMe.finishVoiceStream(jobId).catch(() => null)
+        liveResult = await window.remindMe.finishVoiceStream(jobId).catch(() => null)
       }
+      if (activeJobId !== jobId) return
       // The live stream favors low latency. Re-run the complete, cleaned recording for the
       // editable final transcript so punctuation and calendar terms get the full context.
-      const result = await window.remindMe.transcribeVoice({
-        jobId,
-        sampleRate: 16_000,
-        samples: recording.samples.buffer as ArrayBuffer
-      })
+      const result = await window.remindMe
+        .transcribeVoice({
+          jobId,
+          sampleRate: 16_000,
+          samples: recording.samples.buffer as ArrayBuffer
+        })
+        .catch((error: unknown) => {
+          if (liveResult) return liveResult
+          throw error
+        })
       if (activeJobId !== jobId) return
-      useAssistantStore.getState().setComposer(result.text)
-      const runtime = await window.remindMe.getVoiceInfo()
+      const { composer, setComposer } = useAssistantStore.getState()
+      const separator = composer && !/\s$/u.test(composer) ? ' ' : ''
+      setComposer(composer + separator + result.text)
       activeJobId = null
       set({
         state: 'ready',
         result,
-        runtime,
         progress: null,
         liveTranscript: result.text,
         error: null
       })
+      void window.remindMe
+        .getVoiceInfo()
+        .then((runtime) => {
+          if (get().result?.jobId === jobId) set({ runtime })
+        })
+        .catch(() => undefined)
     } catch (error) {
       if (activeJobId !== jobId) return
       await window.remindMe.cancelVoiceTranscription(jobId).catch(() => undefined)
+      if (activeJobId !== jobId) return
       activeJobId = null
       set({ state: 'error', error: friendlyVoiceError(error), progress: null, level: 0 })
     }
   },
 
   cancel: async () => {
-    requestGeneration += 1
     const jobId = activeJobId
     activeJobId = null
     recorder?.cancel()
@@ -233,7 +255,6 @@ export const useVoiceStore = create<VoiceStore>((set, get) => ({
 window.remindMe.onVoiceProgress((progress) => {
   if (progress.jobId !== activeJobId) return
   if (progress.partialText) {
-    useAssistantStore.getState().setComposer(progress.partialText)
     useVoiceStore.setState({ progress, liveTranscript: progress.partialText })
   } else {
     useVoiceStore.setState({ progress })

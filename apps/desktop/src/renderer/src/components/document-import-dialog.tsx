@@ -1113,6 +1113,9 @@ export function DocumentImportDialog({ onClose }: { onClose: () => void }): Reac
   }
 
   const isReview = phase === 'review' || phase === 'saving'
+  const verifiedRows = drafts.filter(
+    (item) => item.draft.schedule?.verification === 'layout-and-planscan'
+  ).length
   return (
     <div
       className="dialog-backdrop document-dialog-backdrop"
@@ -1247,24 +1250,20 @@ export function DocumentImportDialog({ onClose }: { onClose: () => void }): Reac
                   {reviewTotals.noFixedTimeCount > 0
                     ? `${reviewTotals.noFixedTimeCount} without fixed times · `
                     : ''}
-                  {analysis.extraction.pages.reduce((total, page) => total + page.words.length, 0)}{' '}
-                  positioned words
+                  {analysis.extraction.pages.length}{' '}
+                  {analysis.extraction.pages.length === 1 ? 'page' : 'pages'}
                 </span>
               </div>
               <div className="document-selection-actions">
-                <span
-                  className="planscan-review-chip"
-                  data-active={Boolean(analysis.extraction.planScan)}
-                  title={
-                    analysis.extraction.planScan
-                      ? `${analysis.extraction.planScan.modelId} linked evidence in ${analysis.extraction.planScan.processingDurationMs} ms`
-                      : 'The learned model was unavailable; deterministic rules remain active.'
-                  }
-                >
-                  {analysis.extraction.planScan
-                    ? `Dual checked · ${drafts.filter((item) => item.draft.schedule?.verification === 'layout-and-planscan').length}`
-                    : 'Rules fallback'}
-                </span>
+                {verifiedRows > 0 ? (
+                  <span
+                    className="planscan-review-chip"
+                    data-active="true"
+                    title="Layout rules and PlanScan agreed on these schedule rows."
+                  >
+                    {verifiedRows} cross-checked
+                  </span>
+                ) : null}
                 {reconciliationCounts.sameSource > 0 ? (
                   <span className="document-duplicate-chip" data-kind="same-source">
                     {reconciliationCounts.sameSource} already imported
@@ -1319,10 +1318,10 @@ export function DocumentImportDialog({ onClose }: { onClose: () => void }): Reac
             <nav className="document-review-tabs" aria-label="Document confirmation views">
               {(
                 [
-                  ['week', 'Week preview', `${selectedWeekPreview.meetingCount} selected meetings`],
-                  ['timeline', 'Chronological', `${chronology.length} dated series`],
-                  ['month', 'Month', `${monthPreview.occurrenceCount} visible meetings`],
-                  ['details', 'Edit details', `${selectedCount} selected series`],
+                  ['week', 'Week preview', `${selectedWeekPreview.meetingCount} selected`],
+                  ['timeline', 'Chronological', `${chronology.length} by date`],
+                  ['month', 'Month', `${monthPreview.occurrenceCount} this month`],
+                  ['details', 'Edit details', `${selectedCount} selected`],
                   [
                     'source',
                     'Source',
@@ -1347,8 +1346,8 @@ export function DocumentImportDialog({ onClose }: { onClose: () => void }): Reac
             {analysis.plannerWarnings.length > 0 ? (
               <details className="document-warning">
                 <summary>
-                  <strong>{analysis.plannerWarnings.length} local reader checks</strong>
-                  <span>Open for extraction notes</span>
+                  <strong>Reader notes ({analysis.plannerWarnings.length})</strong>
+                  <span>See what needs review</span>
                 </summary>
                 <div role="status">
                   {analysis.plannerWarnings.map((warning) => (
@@ -1466,14 +1465,10 @@ export function DocumentImportDialog({ onClose }: { onClose: () => void }): Reac
               >
                 <div className="document-preview-heading">
                   <div>
-                    <p className="eyebrow">Actual dates, not weekday buckets</p>
-                    <h3>Read every proposal in date order</h3>
-                    <p>
-                      One-off plans from different weeks stay on their printed dates. Recurring
-                      series show their full range without expanding into a wall of duplicates.
-                    </p>
+                    <h3>Selected plans by date</h3>
+                    <p>Choose an item to edit its details. Each recurring series appears once.</p>
                   </div>
-                  <span>{chronology.length} selected series</span>
+                  <span>{chronology.length} selected</span>
                 </div>
                 <div className="document-chronology-list">
                   {chronology.map((item) => {

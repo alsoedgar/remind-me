@@ -92,6 +92,17 @@ const group = {
 const pageImageDataUrl = 'data:image/png;base64,iVBORw0KGgo='
 
 describe('optional OpenAI connection', () => {
+  it('declines oversized plans before sending the text', async () => {
+    const { service, fetcher } = await setup()
+    await connect(service)
+    fetcher.mockClear()
+    expect(await service.planCalendar('x'.repeat(4001), context)).toEqual({
+      kind: 'input-too-long',
+      limit: 4000
+    })
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
   it('stays offline by default and protects a verified user key outside status data', async () => {
     const { service, path, fetcher } = await setup()
     expect(await service.getStatus()).toMatchObject({ configured: false, useForAssistant: false })

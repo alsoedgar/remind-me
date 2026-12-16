@@ -242,30 +242,34 @@ const spokenHours: Readonly<Record<string, number>> = {
   twelve: 12
 }
 
-const spokenMinutes: Readonly<Record<string, number>> = {
-  ohfive: 5,
-  ten: 10,
-  fifteen: 15,
-  twenty: 20,
-  twentyfive: 25,
-  thirty: 30,
-  thirtyfive: 35,
-  forty: 40,
-  fortyfive: 45,
-  fifty: 50,
-  fiftyfive: 55
-}
-
 const hourWords = Object.keys(spokenHours).join('|')
-const minuteWords =
-  'oh\\s+five|ten|fifteen|twenty(?:\\s+five)?|thirty(?:\\s+five)?|forty(?:\\s+five)?|fifty(?:\\s+five)?'
+const minuteUnits = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
+const teens = [
+  'ten',
+  'eleven',
+  'twelve',
+  'thirteen',
+  'fourteen',
+  'fifteen',
+  'sixteen',
+  'seventeen',
+  'eighteen',
+  'nineteen'
+]
+const minuteTens = ['twenty', 'thirty', 'forty', 'fifty']
+const unitWord = `(?:${minuteUnits.join('|')})`
+const minuteWords = `(?:oh|zero)\\s+${unitWord}|${teens.join('|')}|(?:${minuteTens.join('|')})(?:[ -]${unitWord})?`
 
 function clockFromWords(hourWord: string, minuteWord: string | undefined): string {
   const hour = spokenHours[hourWord.toLocaleLowerCase()]
   if (!hour) return hourWord
   if (!minuteWord) return String(hour)
-  const minute = spokenMinutes[minuteWord.toLocaleLowerCase().replace(/\s+/gu, '')]
-  return minute === undefined ? String(hour) : `${hour}:${String(minute).padStart(2, '0')}`
+  const [first = '', second] = minuteWord.toLowerCase().split(/[ -]/u)
+  const tens = minuteTens.indexOf(first)
+  const minute = teens.includes(first)
+    ? 10 + teens.indexOf(first)
+    : (tens >= 0 ? (tens + 2) * 10 : 0) + (second ? minuteUnits.indexOf(second) : 0)
+  return `${hour}:${String(minute).padStart(2, '0')}`
 }
 
 /** Converts stable ASR conventions into parser-friendly, still-editable text. */
@@ -287,23 +291,26 @@ export function normalizeVoiceTranscript(rawTranscript: string): string {
     .replace(/\b([ap])\s*\.?\s*m\.?\b/giu, '$1m')
 
   transcript = transcript.replace(
-    new RegExp(`\\bhalf\\s+past\\s+(${hourWords})(?:\\s*(am|pm))?\\b`, 'giu'),
+    new RegExp(`\\bhalf\\s+(?:past|after)\\s+(${hourWords})(?:\\s*(am|pm))?\\b`, 'giu'),
     (_match, hour: string, meridiem: string | undefined) =>
       `${clockFromWords(hour, 'thirty')}${meridiem ? ` ${meridiem.toLocaleLowerCase()}` : ''}`
   )
   transcript = transcript.replace(
-    new RegExp(`\\bquarter\\s+past\\s+(${hourWords})(?:\\s*(am|pm))?\\b`, 'giu'),
+    new RegExp(
+      `\\b(?:a\\s+)?quarter\\s+(?:past|after)\\s+(${hourWords})(?:\\s*(am|pm))?\\b`,
+      'giu'
+    ),
     (_match, hour: string, meridiem: string | undefined) =>
       `${clockFromWords(hour, 'fifteen')}${meridiem ? ` ${meridiem.toLocaleLowerCase()}` : ''}`
   )
   transcript = transcript.replace(
-    new RegExp(`\\bquarter\\s+to\\s+(${hourWords})(?:\\s*(am|pm))?\\b`, 'giu'),
+    new RegExp(`\\b(?:a\\s+)?quarter\\s+(?:to|before)\\s+(${hourWords})(?:\\s*(am|pm))?\\b`, 'giu'),
     (_match, hour: string, meridiem: string | undefined) => {
       const numericHour = spokenHours[hour.toLocaleLowerCase()]
       if (!numericHour) return `quarter to ${hour}`
-      return `${numericHour === 1 ? 12 : numericHour - 1}:45${
-        meridiem ? ` ${meridiem.toLocaleLowerCase()}` : ''
-      }`
+      const period = meridiem?.toLowerCase()
+      const adjusted = numericHour === 12 && period ? (period === 'am' ? 'pm' : 'am') : period
+      return `${numericHour === 1 ? 12 : numericHour - 1}:45${adjusted ? ` ${adjusted}` : ''}`
     }
   )
 
@@ -323,8 +330,12 @@ export function normalizeVoiceTranscript(rawTranscript: string): string {
       `${clockFromWords(hour, minute)} ${meridiem.toLocaleLowerCase()}`
   )
   transcript = transcript.replace(
-    new RegExp(`\\b(at|from|to|until|between|and)\\s+(${hourWords})(?:\\s+o['’]?clock)?\\b`, 'giu'),
-    (_match, connector: string, hour: string) => `${connector} ${clockFromWords(hour, undefined)}`
+    new RegExp(
+      `\\b(at|from|to|until|between|and)\\s+(${hourWords})(?:\\s+(${minuteWords})|\\s+o['’]?clock)?\\b(?!\\s+(?:minutes?|hours?|days?|weeks?)\\b)`,
+      'giu'
+    ),
+    (_match, connector: string, hour: string, minute?: string) =>
+      `${connector} ${clockFromWords(hour, minute)}`
   )
 
   transcript = transcript.replace(/\s+([,.;:!?])/gu, '$1').trim()

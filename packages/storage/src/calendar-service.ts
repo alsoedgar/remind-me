@@ -110,7 +110,7 @@ function matchesNextDate(
       const matchesDay = monthDays.some((day) =>
         day > 0 ? date.day === day : date.day === date.daysInMonth + day + 1
       )
-      return months > 0 && months % rule.interval === 0 && matchesDay
+      return months >= 0 && months % rule.interval === 0 && matchesDay
     }
     case 'yearly': {
       const years = date.year - base.year
@@ -303,8 +303,8 @@ export class PersistentCalendarService {
       dueAtUtc: reminderDueAtUtc(form),
       timezone: form.timezone,
       recurrence: form.recurrence,
-      status: 'active',
-      completedAt: null,
+      status: existing?.status ?? 'active',
+      completedAt: existing?.completedAt ?? null,
       provenance: existing?.provenance ?? options.actor ?? 'manual',
       importIdentity: existing?.importIdentity
         ? refreshReminderDocumentImportIdentity(existing.importIdentity, form)
@@ -331,6 +331,7 @@ export class PersistentCalendarService {
   ): CalendarMutationResult {
     const reminder = this.repository.getReminder(id)
     if (!reminder) throw new Error('The reminder no longer exists')
+    if (reminder.status === 'completed') throw new Error('This reminder is already complete.')
     const next = nextRecurringReminder(reminder)
     const now = new Date().toISOString()
     const completed =
@@ -496,8 +497,8 @@ export class PersistentCalendarService {
               dueAtUtc: reminderDueAtUtc(form),
               timezone: form.timezone,
               recurrence: form.recurrence,
-              status: 'active',
-              completedAt: null,
+              status: existing?.status ?? 'active',
+              completedAt: existing?.completedAt ?? null,
               provenance: existing?.provenance ?? options.actor ?? 'manual',
               importIdentity: existing?.importIdentity
                 ? refreshReminderDocumentImportIdentity(existing.importIdentity, form)
@@ -511,6 +512,8 @@ export class PersistentCalendarService {
         case 'reminder-complete': {
           const existing = this.repository.getReminder(item.id)
           if (!existing) throw new Error('A reminder in this batch no longer exists')
+          if (existing.status === 'completed')
+            throw new Error('A reminder in this batch is already complete.')
           markTouched(`reminder:${item.id}`)
           const next = nextRecurringReminder(existing)
           reminders.push(

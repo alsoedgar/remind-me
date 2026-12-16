@@ -353,37 +353,31 @@ function scheduleSmokeResult(window: BrowserWindow): void {
             }
             return null
           }
-          const assistantToggle = document.querySelector('[data-testid="assistant-toggle"]')
+          const assistantToggle = await waitFor(() => document.querySelector('[data-testid="assistant-toggle"]'))
           assistantToggle?.click()
           const firstComposer = await waitFor(() =>
-            document.querySelector('[data-testid="assistant-composer-input"]')
+            document.querySelector('.assistant-sidebar[data-state="open"] [data-testid="assistant-composer-input"]')
           )
           const clearButton = await waitFor(() =>
             [...document.querySelectorAll('.assistant-footnote button')].find((candidate) =>
-              candidate.textContent?.includes('Clear conversation')
+              !candidate.disabled && candidate.textContent?.includes('Clear conversation')
             )
-           )
-           firstComposer?.click()
-           const focusOnOpen = Boolean(await waitFor(() =>
-             document.activeElement === firstComposer ? firstComposer : null
-           ))
+          )
+          const focusOnOpen = Boolean(await waitFor(() =>
+            document.activeElement === firstComposer ? firstComposer : null
+          ))
           clearButton?.click()
-          await new Promise((resolveArm) => setTimeout(resolveArm, 35))
-          const armedClearButton = document.querySelector(
-            '.assistant-footnote button[data-armed="true"]'
+          const armedClearButton = await waitFor(() =>
+            document.querySelector('.assistant-footnote button[data-armed="true"]')
           )
           armedClearButton?.click()
-          await waitFor(() => {
+          const focusAfterClear = Boolean(armedClearButton && await waitFor(() => {
             const input = document.querySelector('[data-testid="assistant-composer-input"]')
-            const button = document.querySelector('.assistant-footnote button')
-            return input && button && !button.disabled && document.activeElement === input
+            const button = document.querySelector('.assistant-footnote button[data-armed="false"]')
+            return input && button && !button.disabled && !input.value && document.activeElement === input
               ? input
               : null
-          })
-          const composerAfterClear = document.querySelector(
-            '[data-testid="assistant-composer-input"]'
-          )
-          const focusAfterClear = document.activeElement === composerAfterClear
+          }))
           const closeAssistant = document.querySelector(
             '[aria-label="Close assistant sidebar"]'
           )
@@ -392,8 +386,8 @@ function scheduleSmokeResult(window: BrowserWindow): void {
             document.querySelector('.assistant-sidebar[data-state="closing"]') ||
               document.querySelector('.assistant-rail-button')
           ))
-          await waitFor(() => document.querySelector('.assistant-rail-button'))
-          document.querySelector('.assistant-rail-button')?.click()
+          const reopenButton = await waitFor(() => document.querySelector('.assistant-rail-button'))
+          reopenButton?.click()
           const composerAfterReopen = await waitFor(() => {
             const input = document.querySelector('[data-testid="assistant-composer-input"]')
             return input && document.activeElement === input ? input : null
@@ -532,6 +526,9 @@ function scheduleSmokeResult(window: BrowserWindow): void {
               voiceAfterIdle.unloadsWhenIdle === true,
             assistantClosingMotion,
             assistantComposerRecovery,
+            focusOnOpen,
+            focusAfterClear,
+            typingAfterReopen,
             secureDelete:
               deleted.reminderCount >= 1 &&
               deleted.conversationCount >= 1 &&
@@ -555,6 +552,7 @@ function scheduleSmokeResult(window: BrowserWindow): void {
         `)
       const capturePath = process.env.REMIND_ME_SMOKE_CAPTURE
       if (bridgeReady === true && capturePath) {
+        const captureView = process.env.REMIND_ME_SMOKE_VIEW
         if (process.env.REMIND_ME_SMOKE_SHOWCASE === '1') {
           await window.webContents.executeJavaScript(`
             (async () => {
@@ -631,7 +629,11 @@ function scheduleSmokeResult(window: BrowserWindow): void {
               }, range)
               await window.remindMe.sendAssistantMessage({
                 conversationId: null,
-                text: 'What do I have today?',
+                text: ${JSON.stringify(
+                  captureView === 'assistant-review'
+                    ? 'Schedule team sync tomorrow at 11:30 AM at Studio B for 45 minutes'
+                    : 'What do I have today?'
+                )},
                 range
               })
               return true
@@ -646,7 +648,6 @@ function scheduleSmokeResult(window: BrowserWindow): void {
         }
         window.showInactive()
         await new Promise((resolveReady) => setTimeout(resolveReady, 250))
-        const captureView = process.env.REMIND_ME_SMOKE_VIEW
         if (
           captureView &&
           [
@@ -656,6 +657,7 @@ function scheduleSmokeResult(window: BrowserWindow): void {
             'settings-glass',
             'editor',
             'assistant',
+            'assistant-review',
             'widget',
             'widget-assistant',
             'glance',
@@ -676,7 +678,7 @@ function scheduleSmokeResult(window: BrowserWindow): void {
                 button?.click()
                 return Boolean(button)
               }
-              if (captureView === 'assistant') {
+              if (captureView === 'assistant' || captureView === 'assistant-review') {
                 const button = document.querySelector('[data-testid="assistant-toggle"]')
                 button?.click()
                 return Boolean(button)

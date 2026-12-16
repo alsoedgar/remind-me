@@ -137,19 +137,19 @@ interface CalendarGridCandidates {
 }
 
 const monthPattern =
-  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?'
 const weekdayPattern = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)'
 const datePatterns = [
   new RegExp(`\\b${monthPattern}\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?\\b`, 'iu'),
   new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${monthPattern}(?:,?\\s+\\d{4})?\\b`, 'iu'),
   /\b\d{4}-\d{2}-\d{2}\b/u,
-  /\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b/u,
+  /\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b(?!:|\s*[ap]\.?m\b)/iu,
   new RegExp(`\\b(?:(?:this|next)\\s+)?${weekdayPattern}\\b`, 'iu'),
   /\b(?:today|tomorrow|day after tomorrow)\b/iu
 ] as const
 
-const clockWithMinutes = '(?:[01]?\\d|2[0-3]):[0-5]\\d(?:\\s*[ap]\\.?m\\.?)?'
-const clockWithMeridiem = '(?:0?[1-9]|1[0-2])(?::[0-5]\\d)?\\s*[ap]\\.?m\\.?'
+const clockWithMinutes = '(?:[01]?\\d|2[0-3])\\s*:\\s*[0-5]\\d(?:\\s*[ap]\\.?\\s*m\\.?)?'
+const clockWithMeridiem = '(?:0?[1-9]|1[0-2])(?:\\s*:\\s*[0-5]\\d)?\\s*[ap]\\.?\\s*m\\.?'
 const clockToken = `(?:${clockWithMinutes}|${clockWithMeridiem}|noon|midnight)`
 const bareHourRange = `(?:0?[1-9]|1[0-2])\\s*(?:-|–|—|to|until)\\s*${clockWithMeridiem}`
 const timePattern = new RegExp(
@@ -216,10 +216,15 @@ function isPageChrome(block: DocumentTextBlock): boolean {
 
 function cleanTitle(text: string, dateText: string, timeText: string | null): string {
   let title = text
-  if (dateText) title = title.replace(dateText, ' ')
+  if (dateText && title.includes(dateText)) {
+    title = title.replace(dateText, ' ')
+    if (/\d/u.test(dateText))
+      title = title.replace(new RegExp(`^${weekdayPattern}\\s*,?\\s*(?=[|•·\\-–—]|$)`, 'iu'), '')
+  }
   if (timeText) title = title.replace(timeText, ' ')
   return normalizeText(
     title
+      .replace(/^[\s|•·*#:_\-–—]+/gu, '')
       .replace(
         /^(?:please\s+)?(?:reminder|remind me|due|deadline|event|meeting|appointment)\s*[:\-–—]?\s*/iu,
         ''
@@ -259,6 +264,14 @@ function locationValue(text: string): string | null {
   if (labelled?.[1]) return normalizeText(labelled[1])
   const atLocation = /^@\s*(.+)$/u.exec(text)
   return atLocation?.[1] ? normalizeText(atLocation[1]) : null
+}
+
+function inlineVenue(text: string): { titleSource: string; value: string } | null {
+  const match =
+    /(?:[|•·]\s*|\s+)((?:location|where|room|venue)\s*[:\-–—]\s*[^|•·]+|@\s+[^|•·]+)$/iu.exec(text)
+  if (!match?.[1] || timeMatch(match[1]) || dateMatch(match[1])) return null
+  const value = locationValue(match[1])
+  return value ? { titleSource: text.slice(0, match.index), value } : null
 }
 
 function weekdayList(text: string): Weekday[] {
@@ -1418,7 +1431,12 @@ function candidateSeeds(
         continue
       }
       const titleBlock = nearestTitleBlock(blocks, index, dateContext.block, block)
-      const inlineTitle = cleanTitle(block.text, dateContext.text, foundTime?.[0] ?? null)
+      const venue = inlineVenue(block.text)
+      const inlineTitle = cleanTitle(
+        venue?.titleSource ?? block.text,
+        dateContext.text,
+        foundTime?.[0] ?? null
+      )
       const titleBlocks = isUsefulTitle(inlineTitle)
         ? [block]
         : titleBlock
@@ -1435,7 +1453,9 @@ function candidateSeeds(
         skipped += 1
         continue
       }
-      const location = findLocationBlock(blocks, index + 1, block)
+      const location = venue
+        ? { block, value: venue.value }
+        : findLocationBlock(blocks, index + 1, block)
       const source = [dateContext.block, ...titleBlocks, block, location?.block]
         .filter((candidate): candidate is DocumentTextBlock => Boolean(candidate))
         .filter(
@@ -1520,9 +1540,10 @@ function planScanCandidateSeeds(extraction: DocumentExtraction): {
     // anchor with generic nearby-line heuristics can absorb a print header,
     // footer, or adjacent repeated title that PlanScan deliberately excluded.
     const titleBlocks = [titleBlock]
-    const title = cleanTitle(titleBlocks.map((block) => block.text).join(' '), dateText, timeText)
-    const locationBlock = learnedLocationBlock ?? null
-    const location = locationSpan?.text ?? ''
+    const venue = inlineVenue(titleBlock.text)
+    const title = cleanTitle(venue?.titleSource ?? titleBlock.text, dateText, timeText)
+    const locationBlock = venue ? titleBlock : (learnedLocationBlock ?? null)
+    const location = venue?.value ?? locationSpan?.text ?? ''
     const evidenceBlocks = [...groupEvidenceBlocks, ...titleBlocks, locationBlock]
       .filter((block): block is DocumentTextBlock => Boolean(block))
       .filter(
@@ -1762,7 +1783,10 @@ interface ClockParts {
 }
 
 function clockParts(text: string): ClockParts | null {
-  const normalized = normalizeText(text).replace(/\./gu, '').toLocaleLowerCase()
+  const normalized = normalizeText(text)
+    .replace(/\./gu, '')
+    .replace(/([ap])\s+m\b/giu, '$1m')
+    .toLocaleLowerCase()
   if (normalized === 'noon') return { hour: 12, minute: 0, meridiem: 'pm' }
   if (normalized === 'midnight') return { hour: 12, minute: 0, meridiem: 'am' }
   const withMeridiem = /^(\d{1,2})(?::(\d{2}))?\s*([ap])m$/u.exec(normalized)
@@ -1822,7 +1846,17 @@ function resolveDocumentTime(
   const startParts = clockParts(parts[0]!)
   const endParts = parts[1] ? clockParts(parts[1]) : null
   if (!startParts || (parts[1] && !endParts)) return null
-  const startTime = localTimeFromClock(startParts, endParts?.meridiem ?? null)
+  let startTime = localTimeFromClock(startParts, endParts?.meridiem ?? null)
+  // The suffix in "11:30–1 PM" describes the end. Do not override an explicit start.
+  if (
+    !startParts.meridiem &&
+    endParts?.meridiem === 'pm' &&
+    startParts.hour >= 7 &&
+    startParts.hour <= 11 &&
+    (endParts.hour === 12 || endParts.hour <= 5)
+  ) {
+    startTime = localTimeFromClock(startParts, 'am')
+  }
   if (!startTime) return null
   if (seed.kind === 'reminder') {
     return { startTime, endTime: null, endDate: null, basis: 'source-instant' }
@@ -2545,15 +2579,11 @@ export function planDocumentExtraction(
     ...semanticallyValidModelSeeds.filter((seed) => !repairModelSeeds.has(seed)),
     ...parserDisagreementPairs.map((pair) => pair.ruleSeed)
   ]
-  const activeClaimedAnchors = new Set(
-    activeUnstructuredSeeds.flatMap((seed) =>
-      [seed.dateBlock.id, seed.timeBlock?.id].filter((id): id is string => Boolean(id))
-    )
-  )
+  // A date header can serve several independent rows. Claim the meeting, not the header.
+  const meetingAnchor = (seed: CandidateSeed): string => seed.timeBlock?.id ?? seed.titleBlock.id
+  const activeClaimedAnchors = new Set(activeUnstructuredSeeds.map(meetingAnchor))
   const supplementalRuleSeeds = usableRuleSeeds.filter(
-    (seed) =>
-      !activeClaimedAnchors.has(seed.dateBlock.id) &&
-      (!seed.timeBlock || !activeClaimedAnchors.has(seed.timeBlock.id))
+    (seed) => !activeClaimedAnchors.has(meetingAnchor(seed))
   )
   const seeds = [
     ...scheduleSeeds,

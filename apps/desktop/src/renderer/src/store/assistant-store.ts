@@ -111,9 +111,10 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     const text = (input ?? get().composer).trim()
     if (!text || get().busy) return false
     const streamId = assistantStreamId()
+    const draft = get().composer
     set({
       busy: true,
-      composer: '',
+      composer: input === undefined ? '' : get().composer,
       pendingMessage: text,
       activity: 'thinking',
       activityMessage: 'Thinking with your calendar…',
@@ -129,7 +130,8 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       if (typeof subscribe === 'function') {
         stopStreaming = subscribe((event) => {
           const current = get()
-          if (!current.busy || current.streamId !== event.streamId) return
+          if (!current.busy || current.cancelRequested || current.streamId !== event.streamId)
+            return
           if (event.type === 'status') {
             set({
               activityMessage: modelActivityMessage(event.status.phase, event.status.queuePosition),
@@ -159,6 +161,9 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       applyExchange(exchange)
       const feedbackId = feedbackRequestId(exchange)
       set({
+        ...(exchange.response.restoreDraft && input === undefined && !get().composer
+          ? { composer: draft }
+          : {}),
         conversation: exchange.conversation,
         busy: false,
         pendingMessage: null,
@@ -207,11 +212,13 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
     })
     try {
       const response = await window.remindMe.cancelAssistantMessage(streamId)
+      if (get().streamId !== streamId) return response.cancelled
       if (!response.cancelled) {
         set({ activityMessage: 'Finishing the current local step…' })
       }
       return response.cancelled
     } catch (error) {
+      if (get().streamId !== streamId) return false
       set({
         cancelRequested: false,
         activityMessage: 'Finishing the current local step…',

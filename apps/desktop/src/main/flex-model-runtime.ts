@@ -13,6 +13,7 @@ import {
   flexModelConfigureRequestSchema,
   flexModelGeneralFallbackResultSchema,
   flexModelJobStatusSchema,
+  localPlanInputLimit,
   flexModelPlanSchema,
   flexModelPlanContextSchema,
   flexModelProgressEventSchema,
@@ -357,7 +358,7 @@ export class OptionalFlexModelRuntime {
     contextValue: FlexModelPlanContext,
     options: FlexModelInferenceOptions = {}
   ): Promise<FlexModelPlan | null> {
-    if (!text.trim() || text.length > 2_000) return null
+    if (!text.trim() || text.length > localPlanInputLimit) return null
     const planContext = flexModelPlanContextSchema.parse(contextValue)
     const status = await this.getStatus()
     // `enabled` is reported only when the complete pinned model is present. Do
@@ -384,6 +385,8 @@ export class OptionalFlexModelRuntime {
     contextValue: FlexModelPlanContext,
     options: FlexModelInferenceOptions = {}
   ): Promise<FlexModelCalendarFallbackResult> {
+    if (text.length > localPlanInputLimit)
+      return { kind: 'input-too-long', limit: localPlanInputLimit }
     try {
       const status = await this.getStatus()
       if (status.state === 'not-installed' || !status.enabled) {

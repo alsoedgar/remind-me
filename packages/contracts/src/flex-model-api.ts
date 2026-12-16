@@ -5,6 +5,8 @@ import { assistantProfileSchema } from './entities'
 import { responseStyleSchema } from './response-plan'
 
 export const flexModelIdSchema = z.literal('qwen3-1.7b-q4')
+export const flexModelInputLimit = 4_000
+export const localPlanInputLimit = 2_000
 
 export const flexModelWorkloadSchema = z.enum([
   'plan',
@@ -169,7 +171,7 @@ export const flexModelPlanSchema = z
 export const flexModelChatTurnSchema = z
   .object({
     role: z.enum(['user', 'assistant']),
-    text: z.string().trim().min(1).max(4_000)
+    text: z.string().trim().min(1).max(flexModelInputLimit)
   })
   .strict()
 
@@ -261,7 +263,7 @@ const flexModelChatEnvelopeShape = {
 
 export const flexModelChatRequestSchema = z
   .object({
-    text: z.string().trim().min(1).max(4_000),
+    text: z.string().trim().min(1).max(flexModelInputLimit),
     turns: z.array(flexModelChatTurnSchema).max(8),
     conversationSummary: z.string().max(2_000),
     calendarContext: z.string().max(8_000),
@@ -290,6 +292,7 @@ export const flexModelFallbackFailureKindSchema = z.enum([
 
 export const flexModelCalendarFallbackResultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('plan'), plan: flexModelPlanSchema }).strict(),
+  z.object({ kind: z.literal('input-too-long'), limit: z.number().int().positive() }).strict(),
   z.object({ kind: z.literal('not-calendar') }).strict(),
   z.object({ kind: z.literal('missing') }).strict(),
   z.object({ kind: z.literal('disabled') }).strict(),

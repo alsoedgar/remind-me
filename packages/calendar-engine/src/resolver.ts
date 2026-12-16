@@ -124,7 +124,7 @@ export function resolveTemporalWindow(
   if (window.end === null) {
     return {
       startUtc,
-      endUtc: addMinutes(startUtc, context.defaultEventDurationMinutes),
+      endUtc: addMinutes(startUtc, window.durationMinutes ?? context.defaultEventDurationMinutes),
       timezone,
       allDay: false
     }
@@ -147,6 +147,16 @@ export function resolveCalendarIR(
   const resolvedWindow = draft.fields.when
     ? resolveTemporalWindow(draft.fields.when.value, context)
     : null
+  if (
+    draft.fields.when &&
+    draft.recurrence?.end.kind === 'until' &&
+    draft.recurrence.end.date < resolveTemporalAnchor(draft.fields.when.value.start.date, context)
+  ) {
+    throw new CalendarResolutionError(
+      'invalid-window',
+      'The repeat end date is before the first occurrence'
+    )
+  }
 
   const resolved = {
     version: draft.version,

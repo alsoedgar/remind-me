@@ -117,6 +117,7 @@ export const assistantResponseSchema = z
     relatedEventIds: z.array(identifierSchema).max(100),
     relatedReminderIds: z.array(identifierSchema).max(100),
     receipt: mutationReceiptSchema.nullable(),
+    restoreDraft: z.boolean().optional(),
     feedbackEligible: z.boolean().optional()
   })
   .strict()

@@ -131,6 +131,7 @@ export class VoiceRecorder {
   private durationTimer: ReturnType<typeof setInterval> | null = null
   private liveChunkTimer: ReturnType<typeof setInterval> | null = null
   private readonly liveChunks: Float32Array[] = []
+  private emittedSamples = 0
   private liveChunkCallback: ((samples: Float32Array) => void) | null = null
   private maximumTimer: ReturnType<typeof setTimeout> | null = null
   private flushResolver: (() => void) | null = null
@@ -161,6 +162,7 @@ export class VoiceRecorder {
     await this.audioContext.audioWorklet.addModule(
       new URL('/audio-capture-worklet.js', window.location.href).toString()
     )
+    if (this.stopped) return
     this.source = this.audioContext.createMediaStreamSource(this.stream)
     this.worklet = new AudioWorkletNode(this.audioContext, 'remind-me-capture', {
       numberOfInputs: 1,
@@ -189,6 +191,7 @@ export class VoiceRecorder {
     this.worklet.connect(this.silentGain)
     this.silentGain.connect(this.audioContext.destination)
     await this.audioContext.resume()
+    if (this.stopped) return
 
     this.startedAt = performance.now()
     this.liveChunkCallback = callbacks.onChunk ?? null
@@ -205,7 +208,9 @@ export class VoiceRecorder {
     if (!this.liveChunkCallback || this.liveChunks.length === 0) return
     const pending = mergeChunks(this.liveChunks.splice(0))
     const sourceSampleRate = this.audioContext?.sampleRate ?? voiceSampleRate
-    const resampled = resamplePcm(pending, sourceSampleRate)
+    const remaining = maximumVoiceDurationSeconds * voiceSampleRate - this.emittedSamples
+    const resampled = resamplePcm(pending, sourceSampleRate).subarray(0, remaining)
+    this.emittedSamples += resampled.length
     if (resampled.length > 0) this.liveChunkCallback(resampled)
   }
 
@@ -224,21 +229,27 @@ export class VoiceRecorder {
   async stop(): Promise<RecordedVoice> {
     if (this.stopped) throw new Error('Voice recorder has already stopped')
     this.stopped = true
-    await this.flush()
-    this.emitLiveChunk()
-    const sourceSampleRate = this.audioContext?.sampleRate ?? voiceSampleRate
-    const durationMs = this.startedAt ? Math.round(performance.now() - this.startedAt) : 0
-    const merged = mergeChunks(this.chunks)
-    this.cleanup()
-    const resampled = resamplePcm(merged, sourceSampleRate)
-    return { samples: preprocessVoicePcm(resampled), durationMs }
+    try {
+      await this.flush()
+      this.emitLiveChunk()
+      const sourceSampleRate = this.audioContext?.sampleRate ?? voiceSampleRate
+      // The worklet can flush one final frame after the maximum-duration timer fires.
+      const resampled = resamplePcm(mergeChunks(this.chunks), sourceSampleRate).subarray(
+        0,
+        maximumVoiceDurationSeconds * voiceSampleRate
+      )
+      return {
+        samples: preprocessVoicePcm(resampled),
+        durationMs: Math.round((resampled.length * 1000) / voiceSampleRate)
+      }
+    } finally {
+      this.cleanup()
+    }
   }
 
   cancel(): void {
-    if (this.stopped) return
     this.stopped = true
-    this.chunks.length = 0
-    this.liveChunks.length = 0
+    this.flushResolver?.()
     this.cleanup()
   }
 
@@ -248,6 +259,9 @@ export class VoiceRecorder {
   }
 
   private cleanup(): void {
+    this.chunks.length = 0
+    this.liveChunks.length = 0
+    if (this.worklet) this.worklet.port.onmessage = null
     if (this.durationTimer) clearInterval(this.durationTimer)
     if (this.maximumTimer) clearTimeout(this.maximumTimer)
     if (this.liveChunkTimer) clearInterval(this.liveChunkTimer)

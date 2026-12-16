@@ -176,6 +176,7 @@ describe('optional flexible-model worker contract', () => {
       groundingEnvelopePattern: (guide: string) => string
       groundingPlaceholders: (guide: string) => string
       turnRequirement: (message: string) => string
+      plannerOperationGuide: (message: string) => string
       documentRepairTokenBudget: (request: {
         disagreements: Array<{ candidates: unknown[] }>
       }) => number
@@ -326,6 +327,17 @@ describe('optional flexible-model worker contract', () => {
     )
     expect(prompts.turnRequirement('What is the live weather right now?')).toContain(
       'kind offline-limit'
+    )
+    expect(prompts.turnRequirement('Hello, what is the weather right now?')).toContain(
+      'kind offline-limit'
+    )
+    const mixed = prompts.plannerOperationGuide(
+      'Book a haircut tomorrow and remind me to call Alex on Friday'
+    )
+    expect(mixed).toContain('event.create')
+    expect(mixed).toContain('reminder.create')
+    expect(prompts.plannerOperationGuide('Add a reminder to walk the dog')).not.toContain(
+      'event.create'
     )
     expect(
       prompts.cleanChatOutput(

@@ -302,8 +302,10 @@ export function typoTokenSimilarity(left: string, right: string): number {
   if (!normalizedLeft || !normalizedRight) return 0
   if (normalizedLeft === normalizedRight) return 1
   const longest = Math.max(normalizedLeft.length, normalizedRight.length)
-  const distance = damerauLevenshtein(normalizedLeft, normalizedRight)
   const allowedDistance = longest >= 7 ? 2 : longest >= 4 ? 1 : 0
+  if (Math.abs(normalizedLeft.length - normalizedRight.length) > allowedDistance || longest > 80)
+    return 0
+  const distance = damerauLevenshtein(normalizedLeft, normalizedRight)
   return distance <= allowedDistance ? 1 - distance / longest : 0
 }
 
@@ -480,9 +482,11 @@ export function normalizeAssistantText(text: string): string {
   let sawAction = false
   return source.replace(/\b[\p{L}]+\b/gu, (token) => {
     const normalized = token.toLocaleLowerCase()
-    const preservedCommand = leadingVocabulary.some((word) => word === normalized)
-      ? normalized
-      : null
+    const preservedCommand =
+      leadingVocabulary.some((word) => word === normalized) ||
+      globalVocabulary.some((word) => word === normalized)
+        ? normalized
+        : null
     const exactActionRepair = exactRepairs[normalized]
     const repairedAction =
       exactActionRepair && actionWords.has(exactActionRepair) ? exactActionRepair : null

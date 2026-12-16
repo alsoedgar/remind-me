@@ -507,6 +507,47 @@ const context = {
 } as const
 
 describe('document planner', () => {
+  it('reads inline agenda rows, abbreviated dates and ranges across noon', () => {
+    const planned = planDocumentExtraction(
+      lineDocumentExtraction([
+        [
+          'Thursday, January 14, 2027 | Demo Day | 11 - 1 PM | Location: Room 204',
+          'January 15, 2027 | Showcase | 2 : 30 PM - 3 : 30 PM',
+          'Jan. 16, 2027 | Final review | 10:00 AM - 11:00 AM',
+          'January 17, 2027 | Reminder: Submit report | 4 PM'
+        ]
+      ]),
+      context
+    )
+    expect(planned.drafts.map((draft) => draft.form)).toMatchObject([
+      {
+        title: 'Demo Day',
+        startDate: '2027-01-14',
+        startTime: '11:00',
+        endTime: '13:00',
+        location: 'Room 204'
+      },
+      { title: 'Showcase', startDate: '2027-01-15', startTime: '14:30', endTime: '15:30' },
+      { title: 'Final review', startDate: '2027-01-16', startTime: '10:00', endTime: '11:00' },
+      { title: 'Submit report', dueDate: '2027-01-17', dueTime: '16:00' }
+    ])
+    expect(planned.drafts[0]?.fieldEvidence.location).toHaveLength(1)
+  })
+
+  it('supplements a learned row with a second meeting under the same date header', () => {
+    const input = crossRowPlanScanExtraction()
+    const page = input.pages[0]!
+    page.blocks.splice(3, 1)
+    page.words.splice(3, 1)
+    const group = input.planScan!.groups[0]!
+    group.locationSpanId = null
+    group.evidenceBlockIds.pop()
+    const planned = planDocumentExtraction(input, context)
+    expect(planned.drafts.map((d) => d.form)).toMatchObject([
+      { title: 'Project kickoff', startDate: '2026-08-26' },
+      { title: 'Design review', startDate: '2026-08-26', location: 'Reading Room' }
+    ])
+  })
   it('turns native PDF lines into evidence-backed, editable batch proposals', () => {
     const planned = planDocumentExtraction(extraction('native-text'), context)
     expect(planned.drafts.map((draft) => [draft.kind, draft.form.title])).toEqual([

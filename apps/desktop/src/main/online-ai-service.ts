@@ -7,6 +7,7 @@ import {
   documentFallbackModelOutputSchema,
   flexModelChatRequestSchema,
   flexModelChatResponseSchema,
+  flexModelInputLimit,
   flexModelPlanContextSchema,
   flexModelPlanSchema,
   onlineAiConnectRequestSchema,
@@ -226,8 +227,10 @@ export class OnlineAiService {
     options: FallbackInferenceOptions = {}
   ): Promise<FlexModelCalendarFallbackResult> {
     if (!(await this.assistantEnabled())) return { kind: 'disabled' }
+    if (text.trim().length > flexModelInputLimit)
+      return { kind: 'input-too-long', limit: flexModelInputLimit }
     try {
-      const inputText = z.string().trim().min(1).max(4000).parse(text)
+      const inputText = z.string().trim().min(1).max(flexModelInputLimit).parse(text)
       const inputContext = flexModelPlanContextSchema.parse(context)
       const result = await this.generate(
         planOutputSchema,

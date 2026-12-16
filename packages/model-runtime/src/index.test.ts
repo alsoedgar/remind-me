@@ -9,6 +9,11 @@ describe('voice transcript post-processing', () => {
       'Block focus time next friday from 2 pm to 4 pm'
     ],
     ['schedule tea at half past six', 'Schedule tea at 6:30'],
+    ['REMIND ME AT FIVE FORTY TWO P M', 'Remind me at 5:42 pm'],
+    ['remind me at three oh seven', 'Remind me at 3:07'],
+    ['lunch from eleven thirty to one p m', 'Lunch from 11:30 to 1 pm'],
+    ['call at a quarter to twelve pm', 'Call at 11:45 am'],
+    ['call at quarter to twelve am', 'Call at 11:45 pm'],
     ['tea from quarter past two to quarter to five', 'Tea from 2:15 to 4:45'],
     ['remind me at nine thirty a m', 'Remind me at 9:30 am']
   ])('normalizes %s', (input, expected) => {

@@ -134,6 +134,7 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
   },
 
   completeReminder: async (id) => {
+    if (get().busy) return false
     set({ busy: true, error: null })
     try {
       const result = await window.remindMe.completeReminder(id, get().range)

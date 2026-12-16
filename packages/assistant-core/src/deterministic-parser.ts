@@ -1,6 +1,7 @@
 import { Temporal } from '@js-temporal/polyfill'
 import {
   calendarIRDraftSchema,
+  recurrenceRuleSchema,
   type CalendarIRDraft,
   type EventEntity,
   type RecurrenceRule,
@@ -10,6 +11,7 @@ import {
   type Weekday
 } from '@remind-me/contracts'
 import { typoPhraseSimilarity } from './input-normalizer'
+import { calendarDelay, findDuration, requestedOccurrences } from './duration'
 
 export interface DeterministicParserContext {
   requestId: string
@@ -120,7 +122,6 @@ const reminderRequestPattern = new RegExp(
   `^${politeRequestPrefix}(?:remind\\s+me(?:\\s+(?:to|about))?|remember\\s+to|(?:set|add|create)\\s+(?:a\\s+)?reminder(?:\\s+(?:to|for|about))?)\\b`,
   'iu'
 )
-const remindMeRequestPattern = new RegExp(`^${politeRequestPrefix}remind\\s+me\\b`, 'iu')
 const reminderPrefixPattern = new RegExp(
   `^\\s*${politeRequestPrefix}(?:remind\\s+me(?:\\s+(?:to|about))?|remember\\s+to|(?:set|add|create)\\s+(?:a\\s+)?reminder(?:\\s+(?:to|for|about))?)\\s*`,
   'iu'
@@ -259,11 +260,14 @@ function prefersPastDate(text: string): boolean {
 }
 
 function parseDateMatch(text: string, localDate: string): DateMatch | null {
+  const delay = calendarDelay(text)
+  if (delay) return { ...delay, anchor: { kind: 'relative-day', offset: delay.days } }
   const relativePatterns: ReadonlyArray<[RegExp, number]> = [
     [/\bday before yesterday\b/iu, -2],
     [/\bday after tomorrow\b/iu, 2],
     [/\byesterday\b/iu, -1],
     [/\b(?:tomorrow|tmr|tmrw|tmw)\b/iu, 1],
+    [/\b(?:tonight|this (?:morning|afternoon|evening))\b/iu, 0],
     [/\btoday\b/iu, 0]
   ]
   for (const [pattern, offset] of relativePatterns) {
@@ -424,11 +428,16 @@ function parseEndDateMatch(
     }
   }
   if (startDate.anchor.kind !== 'absolute') return null
-  const shortDay = /^(\d{1,2})(?:st|nd|rd|th)?\b/u.exec(remaining)
+  const shortDay = /^(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b(?!:|\s*[ap]\.?m\b)/iu.exec(
+    remaining
+  )
   if (!shortDay?.[1]) return null
   try {
     const start = Temporal.PlainDate.from(startDate.anchor.date)
-    const end = start.with({ day: Number(shortDay[1]) }, { overflow: 'reject' })
+    const end = start.with(
+      { year: Number(shortDay[2] ?? start.year), day: Number(shortDay[1]) },
+      { overflow: 'reject' }
+    )
     return {
       anchor: { kind: 'absolute', date: end.toString() },
       start: offset,
@@ -478,11 +487,22 @@ function inferRangeClocks(
   const leftMeridiem = meridiem(leftRaw)
   const rightMeridiem = meridiem(rightRaw)
   if (!left.explicitMeridiem && rightMeridiem) {
-    const inferred = parseClock(`${leftRaw}${rightMeridiem}`)
+    let inferred = parseClock(`${leftRaw}${rightMeridiem}`)
+    // "11 to 1 PM" and "11:30–12:15 PM" cross noon.
+    if (
+      rightMeridiem === 'pm' &&
+      inferred &&
+      left.time >= '07:00' &&
+      left.time < '12:00' &&
+      right.time < '18:00'
+    )
+      inferred = parseClock(`${leftRaw}am`)
     if (inferred) left = inferred
   }
   if (!right.explicitMeridiem && leftMeridiem) {
-    const inferred = parseClock(`${rightRaw}${leftMeridiem}`)
+    let inferred = parseClock(`${rightRaw}${leftMeridiem}`)
+    if (leftMeridiem === 'am' && inferred && left.time >= '07:00' && inferred.time < '06:00')
+      inferred = parseClock(`${rightRaw}pm`)
     if (inferred) right = inferred
   }
   return { left, right, ambiguous: left.ambiguous || right.ambiguous }
@@ -490,7 +510,7 @@ function inferRangeClocks(
 
 function parseTimeMatch(text: string): TimeMatch | null {
   const malformedRangePattern =
-    /(?<![\d/])(?:from\s+|between\s+)?(\d{1,2}):(\d{1,2})\s*[-–—]\s*(\d{2})\s*(a\.?m\.?|p\.?m\.?)?\b/iu
+    /(?<![\d/])(?:from\s+|between\s+)?(\d{1,2}):(\d{1,2})\s*[-–—]\s*(\d{2})(?!:)\s*(a\.?m\.?|p\.?m\.?)?\b/iu
   const malformedRange = malformedRangePattern.exec(text)
   if (
     malformedRange?.index !== undefined &&
@@ -542,6 +562,41 @@ function parseTimeMatch(text: string): TimeMatch | null {
 
   const periodPattern = /\b(morning|afternoon|evening|tonight|night)\b/iu
   const periodMatch = periodPattern.exec(text)
+  const pointPattern =
+    /(?:\bat\s+|@\s*)(\d{1,2}(?::\d{1,2})?\s*(?:a\.?m\.?|p\.?m\.?)?|noon|midnight)\b/iu
+  const pointMatch =
+    pointPattern.exec(text) ??
+    /\b(\d{1,2}(?::\d{1,2})?\s*(?:a\.?m\.?|p\.?m\.?)|noon|midnight)\b/iu.exec(text)
+  if (pointMatch?.index !== undefined && pointMatch[1]) {
+    const clock = parseClock(pointMatch[1])
+    if (clock) {
+      const between =
+        periodMatch &&
+        (periodMatch.index < pointMatch.index
+          ? text.slice(periodMatch.index + periodMatch[0].length, pointMatch.index)
+          : text.slice(pointMatch.index + pointMatch[0].length, periodMatch.index))
+      const qualifier =
+        between !== null && /^[,\s]*(?:in the\s*)?$/iu.test(between) ? periodMatch : null
+      const period = qualifier?.[1]?.toLowerCase()
+      const hour = Number(clock.time.slice(0, 2))
+      const inferred =
+        clock.ambiguous && period && hour !== 12
+          ? parseClock(pointMatch[1] + (period === 'morning' ? 'am' : 'pm'))
+          : null
+      return {
+        startTime: (inferred ?? clock).time,
+        endTime: null,
+        start: Math.min(pointMatch.index, qualifier?.index ?? pointMatch.index),
+        end: Math.max(
+          pointMatch.index + pointMatch[0].length,
+          (qualifier?.index ?? 0) + (qualifier?.[0].length ?? 0)
+        ),
+        text: pointMatch[0],
+        ambiguous: (inferred ?? clock).ambiguous,
+        period: null
+      }
+    }
+  }
   if (periodMatch?.index !== undefined && periodMatch[1]) {
     const period = periodMatch[1].toLocaleLowerCase()
     const times: Record<string, [string, string]> = {
@@ -565,41 +620,6 @@ function parseTimeMatch(text: string): TimeMatch | null {
     }
   }
 
-  const pointPattern =
-    /(?:\bat\s+|@\s*)(\d{1,2}(?::\d{1,2})?\s*(?:a\.?m\.?|p\.?m\.?)?|noon|midnight)\b/iu
-  const pointMatch = pointPattern.exec(text)
-  if (pointMatch?.index !== undefined && pointMatch[1]) {
-    const clock = parseClock(pointMatch[1])
-    if (clock) {
-      return {
-        startTime: clock.time,
-        endTime: null,
-        start: pointMatch.index,
-        end: pointMatch.index + pointMatch[0].length,
-        text: pointMatch[0],
-        ambiguous: clock.ambiguous,
-        period: null
-      }
-    }
-  }
-
-  const explicitClock = /\b(\d{1,2}(?::\d{1,2})?\s*(?:a\.?m\.?|p\.?m\.?)|noon|midnight)\b/iu.exec(
-    text
-  )
-  if (explicitClock?.index !== undefined && explicitClock[1]) {
-    const clock = parseClock(explicitClock[1])
-    if (clock) {
-      return {
-        startTime: clock.time,
-        endTime: null,
-        start: explicitClock.index,
-        end: explicitClock.index + explicitClock[0].length,
-        text: explicitClock[0],
-        ambiguous: false,
-        period: null
-      }
-    }
-  }
   return null
 }
 
@@ -811,14 +831,25 @@ function requestedWindowSpan(
   }
 }
 
-function recurrenceFromText(text: string, localDate: string): RecurrenceRule | null {
+function recurrenceEndDate(anchor: TemporalAnchor, current: Temporal.PlainDate): string | null {
+  if (anchor.kind === 'absolute') return anchor.date
+  if (anchor.kind === 'relative-day') return current.add({ days: anchor.offset }).toString()
+  if (anchor.kind !== 'weekday') return null
+  const ahead = (weekdays.indexOf(anchor.weekday) + 1 - current.dayOfWeek + 7) % 7
+  return current.add({ days: ahead === 0 && anchor.relation === 'next' ? 7 : ahead }).toString()
+}
+
+function recurrenceFromText(source: string, localDate: string): RecurrenceRule | null {
+  // An end weekday is a boundary, never an extra day to repeat on.
+  const untilMatch = /\buntil\s+(.+)$/iu.exec(source)
+  const text = source.slice(0, untilMatch?.index)
   const everyWeekday = /\b(?:every weekday|weekdays)\b/iu.test(text)
   const intervalMatch = /\bevery\s+(\d+)\s+(day|week|month|year)s?\b/iu.exec(text)
   const weekdayNames = weekdays.filter((weekday) =>
     new RegExp(`\\b${weekday.slice(0, 3)}(?:${weekday.slice(3)})?s?\\b`, 'iu').test(text)
   )
   const namedWeekdayRecurrence = new RegExp(
-    `\\bevery\\s+(?:${weekdays.join('|')}|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)`,
+    `\\bevery\\s+(?:other\\s+)?(?:${weekdays.join('|')}|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)s?\\b`,
     'iu'
   ).test(text)
   const pluralWeekdayList =
@@ -833,7 +864,7 @@ function recurrenceFromText(text: string, localDate: string): RecurrenceRule | n
     pluralWeekdayList
   ) {
     frequency = 'weekly'
-  } else if (/\b(?:every day|daily)\b/iu.test(text) || intervalUnit === 'day') {
+  } else if (/\b(?:every (?:other )?day|daily)\b/iu.test(text) || intervalUnit === 'day') {
     frequency = 'daily'
   } else if (/\b(?:every month|monthly)\b/iu.test(text) || intervalUnit === 'month') {
     frequency = 'monthly'
@@ -844,30 +875,39 @@ function recurrenceFromText(text: string, localDate: string): RecurrenceRule | n
   }
   if (!frequency) return null
 
-  const countMatch = /\bfor\s+(\d+)\s+(?:times|occurrences?)\b/iu.exec(text)
-  const untilMatch = /\buntil\s+(.+)$/iu.exec(text)
+  const count = requestedOccurrences(text)
   const untilDate = untilMatch?.[1] ? parseDateMatch(untilMatch[1], localDate) : null
   const current = Temporal.PlainDate.from(localDate)
+  const until = untilDate ? recurrenceEndDate(untilDate.anchor, current) : null
+  if (untilMatch && !until && !parseTimeMatch(untilMatch[1] ?? '')) return null
+  const interval = intervalMatch?.[1]
+    ? Number(intervalMatch[1])
+    : /\bevery other\b/iu.test(text)
+      ? 2
+      : 1
+  if (count !== null && until) return null
   const recurrenceDate = parseDateMatch(text, localDate)
   const monthDay =
     recurrenceDate?.anchor.kind === 'absolute'
       ? Temporal.PlainDate.from(recurrenceDate.anchor.date).day
       : current.day
-  return {
+  const rule = recurrenceRuleSchema.safeParse({
     frequency,
-    interval: intervalMatch?.[1] ? Math.max(1, Number(intervalMatch[1])) : 1,
+    interval,
     byWeekday: everyWeekday
       ? ['monday', 'tuesday', 'wednesday', 'thursday', 'friday']
       : frequency === 'weekly'
         ? weekdayNames
         : [],
     byMonthDay: frequency === 'monthly' ? [monthDay] : [],
-    end: countMatch?.[1]
-      ? { kind: 'count', count: Math.max(1, Number(countMatch[1])) }
-      : untilDate?.anchor.kind === 'absolute'
-        ? { kind: 'until', date: untilDate.anchor.date }
-        : { kind: 'never' }
-  }
+    end:
+      count !== null
+        ? { kind: 'count', count }
+        : until
+          ? { kind: 'until', date: until }
+          : { kind: 'never' }
+  })
+  return rule.success ? rule.data : null
 }
 
 function normalizedTokens(text: string): string[] {
@@ -1316,36 +1356,95 @@ function titleBeforeTemporal(raw: string, date: DateMatch | null, time: TimeMatc
     time?.start ?? raw.length,
     /\b(?:every|daily|weekly|monthly|yearly)\b/iu.exec(raw)?.index ?? raw.length
   )
-  return raw
+  const title = raw
     .slice(0, boundary)
     .replace(
-      /^\s*(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+|i(?:'d| would)\s+like\s+(?:you\s+)?to\s+)?(?:add|create|schedule|book|put|block|make)\s+(?:(?:an?|the|my)\s+)?(?:event|meeting|appointment)?\s*/iu,
+      /^\s*(?:please\s+)?(?:(?:can|could|would|will)\s+you\s+|i(?:'d| would)\s+like\s+(?:you\s+)?to\s+)?(?:add|create|schedule|book|put|block|make)\s+(?:(?:an?|the|my)\s+)?/iu,
       ''
     )
-    .replace(/^\s*(?:called|named)\s+/iu, '')
     .replace(/\ball[- ]day\b/giu, '')
     .replace(/\s+(?:on|at|for|from)\s*$/iu, '')
     .trim()
+  return title
+    .replace(/^(?:event|meeting|appointment)\s+(?!with\b)/iu, '')
+    .replace(/^(?:called|named)\s+/iu, '')
 }
 
 function reminderTitle(raw: string, date: DateMatch | null, time: TimeMatch | null): string {
   const trailingAction = /\bto\s+(.+)$/iu.exec(raw)
   if (
-    remindMeRequestPattern.test(raw) &&
+    reminderRequestPattern.test(raw) &&
     trailingAction?.index !== undefined &&
     trailingAction[1] &&
     trailingAction.index > Math.min(date?.start ?? raw.length, time?.start ?? raw.length)
   ) {
-    return titleBeforeTemporal(trailingAction[1], null, null)
+    const start = raw.length - trailingAction[1].length
+    const end = Math.min(
+      date && date.start > start ? date.start : raw.length,
+      time && time.start > start ? time.start : raw.length
+    )
+    return raw
+      .slice(start, end)
+      .replace(/\s+(?:on|at|by|this)\s*$/iu, '')
+      .trim()
   }
-  const withoutPrefix = raw.replace(reminderPrefixPattern, '')
-  const shiftedDate = date
-    ? { ...date, start: Math.max(0, date.start - (raw.length - withoutPrefix.length)) }
-    : null
-  const shiftedTime = time
-    ? { ...time, start: Math.max(0, time.start - (raw.length - withoutPrefix.length)) }
-    : null
-  return titleBeforeTemporal(withoutPrefix, shiftedDate, shiftedTime)
+  const boundary = Math.min(
+    date?.start ?? raw.length,
+    time?.start ?? raw.length,
+    /\b(?:every|daily|weekdays|weekly|monthly|yearly)\b/iu.exec(raw)?.index ?? raw.length
+  )
+  return raw
+    .slice(0, boundary)
+    .replace(reminderPrefixPattern, '')
+    .replace(/\s+(?:on|at|by|for|from|this|starting)\s*$/iu, '')
+    .trim()
+}
+
+export function hasSchedulingAlternatives(text: string, localDate: string): boolean {
+  if (!/\bor\b/iu.test(text)) return false
+  const parts = text.split(/\bor\b/iu)
+  let dates = 0
+  let clocks = 0
+  for (const part of parts) {
+    if (parseDateMatch(part, localDate)) dates++
+    if (parseTimeMatch(part) || /^\s*\d{1,2}(?::\d\d)?\b/u.test(part)) clocks++
+    if (dates > 1 || clocks > 1) return true
+  }
+  return false
+}
+
+function nextRepeatStart(
+  context: DeterministicParserContext,
+  source: string,
+  date: DateMatch | null,
+  time: TimeMatch | null,
+  recurrence: RecurrenceRule | null
+): DateMatch | null {
+  if (!recurrence) return date
+  const pattern = /\b(?:every (?:(?:other|\d+) )?days?|daily|every weekday|weekdays)\b/iu.exec(
+    source
+  )
+  const limit = recurrence.end.kind === 'until' ? source.search(/\buntil\b/iu) : -1
+  const start = limit < 0 ? date : parseDateMatch(source.slice(0, limit), context.localDate)
+  if (!pattern || start) return start
+  const now = Temporal.Instant.from(context.nowUtc).toZonedDateTimeISO(context.timezone)
+  let first = now.toPlainDate()
+  if (
+    time &&
+    !time.ambiguous &&
+    !time.period &&
+    Temporal.PlainTime.compare(time.startTime, now.toPlainTime()) <= 0
+  )
+    first = first.add({ days: 1 })
+  if (recurrence.frequency === 'weekly') {
+    while (first.dayOfWeek > 5) first = first.add({ days: 1 })
+  }
+  return {
+    anchor: absoluteAnchor(first),
+    start: pattern.index,
+    end: pattern.index + pattern[0].length,
+    text: pattern[0]
+  }
 }
 
 function shouldUsePrevious(text: string, previous: string | null): boolean {
@@ -1472,7 +1571,7 @@ export function parseCalendarText(
       }
     }
   }
-  const time = parseTimeMatch(sourceText)
+  let time = parseTimeMatch(sourceText)
   const evidenceId = `evidence:${context.requestId.replace(/[^a-zA-Z0-9._:-]/g, '-')}`
 
   if (
@@ -2090,10 +2189,81 @@ export function parseCalendarText(
 
   const isReminder =
     reminderRequestPattern.test(sourceText) || context.semanticHint?.operation === 'reminder.create'
+  if (hasSchedulingAlternatives(sourceText, context.localDate)) {
+    return clarify(
+      context,
+      sourceText,
+      'unsupported-expression',
+      'I found more than one option. Please repeat your request with a single date and time.'
+    )
+  }
+  const recurrence = recurrenceFromText(sourceText, context.localDate)
+  if (!recurrence && requestedOccurrences(sourceText) !== null) {
+    return clarify(
+      context,
+      sourceText,
+      'unsupported-expression',
+      'How often should this repeat? For example, every week for 3 occurrences.'
+    )
+  }
   if (isReminder) {
     const explicitlyUndated = undatedReminderSuffix.test(sourceText)
+    const delay = findDuration(sourceText, 'in')
+    if (delay && !explicitlyUndated) {
+      if (
+        !delay.minutes ||
+        date ||
+        time ||
+        recurrence ||
+        !/^(?:[,.!?\s]*|[,\s]+(?:to|about)\s+.+)$/iu.test(sourceText.slice(delay.end))
+      ) {
+        return clarify(
+          context,
+          sourceText,
+          'unsupported-expression',
+          'Please give one delay or a specific day and time for this reminder.'
+        )
+      }
+      // Calendar forms store minutes. Round up so a requested delay is never shortened.
+      const due = Temporal.Instant.from(context.nowUtc)
+        .add({ minutes: delay.minutes })
+        .round({ smallestUnit: 'minute', roundingMode: 'ceil' })
+        .toZonedDateTimeISO(context.timezone)
+      date = { ...delay, anchor: absoluteAnchor(due.toPlainDate()) }
+      time = {
+        ...delay,
+        startTime: due.toPlainTime().toString({ smallestUnit: 'minute' }),
+        endTime: null,
+        ambiguous: false,
+        period: null
+      }
+    }
+    date = nextRepeatStart(context, sourceText, date, time, recurrence)
+    if (
+      !explicitlyUndated &&
+      !recurrence &&
+      /\b(?:every|daily|weekly|monthly|yearly)\b/iu.test(sourceText)
+    )
+      return clarify(
+        context,
+        sourceText,
+        'unsupported-expression',
+        'How often should this repeat? Try every day or every Monday.'
+      )
+    if (
+      !explicitlyUndated &&
+      !delay &&
+      /\bin\s+(?:\d+|[a-z]+(?:[ -][a-z]+)?)\s+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)\b/iu.test(
+        sourceText
+      )
+    )
+      return clarify(
+        context,
+        sourceText,
+        'unsupported-expression',
+        'What delay should I use in whole minutes or hours?'
+      )
     if (!date || explicitlyUndated) {
-      const recurrence = recurrenceFromText(sourceText, context.localDate)
       if (
         explicitlyUndated ||
         (!time && recurrence === null && !unresolvedReminderTiming.test(sourceText))
@@ -2137,7 +2307,7 @@ export function parseCalendarText(
         'no due date'
       ])
     }
-    if (endDate) {
+    if (endDate && recurrence?.end.kind !== 'until') {
       return clarify(
         context,
         sourceText,
@@ -2145,7 +2315,7 @@ export function parseCalendarText(
         'A reminder needs one due time. For a multi-day block, ask me to create an event instead.'
       )
     }
-    if (!time) {
+    if (!time || time.period) {
       return clarify(context, sourceText, 'missing-time', 'What time should the reminder arrive?', [
         '9:00 AM',
         '12:00 PM',
@@ -2197,7 +2367,7 @@ export function parseCalendarText(
       Math.max(date.end, time.end),
       evidenceId
     )
-    draft.recurrence = recurrenceFromText(sourceText, context.localDate)
+    draft.recurrence = recurrence
     return {
       draft: calendarIRDraftSchema.parse(draft),
       sourceText,
@@ -2212,6 +2382,7 @@ export function parseCalendarText(
   const hasEventVerb = explicitEventVerb || context.semanticHint?.operation === 'event.create'
   const looksLikeDatedEvent = Boolean(date && (time || /\ball day\b/iu.test(sourceText)))
   if (hasEventVerb || looksLikeDatedEvent) {
+    date = nextRepeatStart(context, sourceText, date, time, recurrence)
     if (!date) {
       return clarify(
         context,
@@ -2250,7 +2421,23 @@ export function parseCalendarText(
       context.semanticHint?.operation === 'event.create'
         ? hintedText(sourceText, context.semanticHint.locationSpan, evidenceId)
         : null
-    const title = hintedTitle?.value ?? titleBeforeTemporal(sourceText, date, time)
+    const duration = findDuration(sourceText, 'for')
+    if (
+      duration &&
+      (!duration.minutes ||
+        time?.endTime ||
+        allDay ||
+        (endDate && recurrence?.end.kind !== 'until'))
+    ) {
+      return clarify(
+        context,
+        sourceText,
+        'unsupported-expression',
+        'Please give either a start and end time or one duration in minutes or hours.'
+      )
+    }
+    const title =
+      hintedTitle?.value ?? titleBeforeTemporal(sourceText.slice(0, duration?.start), date, time)
     if (!title)
       return clarify(context, sourceText, 'unclear-reference', 'What is the event called?')
     const draft = baseDraft(
@@ -2262,12 +2449,31 @@ export function parseCalendarText(
     )
     draft.fields.title = hintedTitle ?? sourcedText(title, sourceText, evidenceId)
     draft.fields.description = hintedDescription
-    draft.fields.location = hintedLocation
-    const recurrence = recurrenceFromText(sourceText, context.localDate)
+    const tailStart = Math.max(date.end, time?.end ?? 0, endDate?.end ?? 0)
+    const tail =
+      duration && duration.start >= tailStart
+        ? sourceText.slice(tailStart, duration.start) + sourceText.slice(duration.end)
+        : sourceText.slice(tailStart)
+    const place =
+      /^\s*,?\s*(?:at|in|location:)\s+([^,;!?]+?)(?=\s+(?:for\s+\d|every\b|daily\b)|[,;.!?]*$)/iu.exec(
+        tail
+      )?.[1]
+    draft.fields.location =
+      hintedLocation ??
+      (place && !/^(?:\d+(?:\s|:|[ap]m)|the (?:morning|evening|afternoon))/iu.test(place)
+        ? sourcedText(place, sourceText, evidenceId)
+        : null)
+    const window = mutationWindow(date, recurrence ? null : endDate, time, allDay)
+    if (duration?.minutes) window.durationMinutes = duration.minutes
     draft.fields.when = sourcedWindow(
-      mutationWindow(date, recurrence ? null : endDate, time, allDay),
-      Math.min(date.start, time?.start ?? date.start),
-      Math.max(date.end, endDate?.end ?? date.end, time?.end ?? date.end),
+      window,
+      Math.min(date.start, time?.start ?? date.start, duration?.start ?? date.start),
+      Math.max(
+        date.end,
+        endDate?.end ?? date.end,
+        time?.end ?? date.end,
+        duration?.end ?? date.end
+      ),
       evidenceId
     )
     draft.recurrence = recurrence
