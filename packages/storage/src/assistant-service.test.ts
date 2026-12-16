@@ -2291,6 +2291,99 @@ describe('PersistentAssistantService', () => {
     }
   })
 
+  it('reviews a date range, keeps boundary events and repeating series and undoes together', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const calendar = new PersistentCalendarService(repository)
+      const assistant = new PersistentAssistantService(repository)
+      calendar.saveEvent(overlappingEvent('Meeting', '09:00', '10:00'), range)
+      calendar.saveEvent(
+        { ...overlappingEvent('Overnight', '22:00', '01:00'), endDate: '2026-09-03' },
+        range
+      )
+      calendar.saveEvent(
+        {
+          ...overlappingEvent('Recurring', '12:00', '13:00'),
+          recurrence: {
+            frequency: 'weekly',
+            interval: 1,
+            byWeekday: ['wednesday'],
+            byMonthDay: [],
+            end: { kind: 'until', date: '2026-09-09' }
+          }
+        },
+        range
+      )
+      calendar.saveReminder(
+        {
+          id: null,
+          calendarId: null,
+          title: 'Water',
+          notes: '',
+          dueDate: '2026-09-02',
+          dueTime: '23:45',
+          timezone: 'America/Chicago',
+          recurrence: null
+        },
+        range
+      )
+      const preview = await assistant.send({
+        conversationId: null,
+        text: 'Clear events and reminders from 2026-09-01 through 2026-09-02',
+        range
+      })
+      expect(preview.conversation.activeProposal?.payload).toMatchObject({
+        kind: 'bulk-delete',
+        eventIds: [expect.any(String)],
+        reminderIds: [expect.any(String)]
+      })
+      expect(repository.listEvents()).toHaveLength(3)
+      assistant.confirm({ proposalId: preview.conversation.activeProposal!.id, range })
+      expect(
+        repository
+          .listEvents()
+          .map((item) => item.title)
+          .sort()
+      ).toEqual(['Overnight', 'Recurring'])
+      expect(repository.listReminders()).toHaveLength(0)
+      await assistant.send({ conversationId: preview.conversation.id, text: 'undo that', range })
+      expect(repository.listEvents()).toHaveLength(3)
+      expect(repository.listReminders()).toHaveLength(1)
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('rejects a changed cleanup selection and skips empty days', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const calendar = new PersistentCalendarService(repository)
+      const assistant = new PersistentAssistantService(repository)
+      const empty = await assistant.send({
+        conversationId: null,
+        text: 'Clear events on 2026-09-02',
+        range
+      })
+      expect(empty.response.kind).toBe('answer')
+      calendar.saveEvent(overlappingEvent('Meeting', '09:00', '10:00'), range)
+      const preview = await assistant.send({
+        conversationId: empty.conversation.id,
+        text: 'Clear events on 2026-09-02',
+        range
+      })
+      calendar.saveEvent(overlappingEvent('Late addition', '14:00', '15:00'), range)
+      const failed = assistant.confirm({
+        proposalId: preview.conversation.activeProposal!.id,
+        range
+      })
+      expect(failed.response.kind).toBe('error')
+      expect(failed.response.text).toContain('calendar changed')
+      expect(repository.listEvents()).toHaveLength(2)
+    } finally {
+      repository.close()
+    }
+  })
+
   it('keeps typo-tolerant whole-calendar deletion behind an exact counted review', async () => {
     const repository = new SqliteCalendarRepository(':memory:')
     try {

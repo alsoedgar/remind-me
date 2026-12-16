@@ -1,7 +1,10 @@
+import type { CleanupWindow } from '@remind-me/contracts'
+
 export type BulkClearScope = 'events' | 'reminders' | 'both'
 
 export interface BulkClearIntent {
   scope: BulkClearScope
+  window?: CleanupWindow | undefined
 }
 
 export interface ScopedBulkClearRequest {
@@ -26,7 +29,7 @@ const destructiveAction =
   /\b(?:clear(?:\s+out)?|delete|remove|erase|wipe|empty|reset|purge|get\s+rid\s+of|start\s+over\s+with|start\s+(?:(?:my|the)\s+)?(?:calendar|schedule|agenda)\s+over)\b/u
 const universalScope = /\b(?:all|every|everything|entire|whole|completely)\b/u
 const calendarContainer = /\b(?:calendar|schedule|agenda)\b/u
-const eventTarget = /\b(?:events?|dates?|appointments?|meetings?|classes?|entries|plans?)\b/u
+const eventTarget = /\b(?:events?|dates?|appointments?|meetings?|class(?:es)?|entries|plans?)\b/u
 const reminderTarget = /\b(?:reminders?|tasks?|to[ -]?dos?)\b/u
 const temporalSubset =
   /\b(?:today|tomorrow|tonight|yesterday|upcoming|future|past|this\s+week|next\s+week|last\s+week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|before|after|through|until)\b|\b\d{1,4}[/-]\d{1,2}(?:[/-]\d{1,4})?\b/u
@@ -42,6 +45,22 @@ export function parseBulkClearIntent(text: string): BulkClearIntent | null {
   const normalized = normalizeBulkClearText(text)
   if (!normalized || negatedAction.test(normalized) || temporalSubset.test(normalized)) return null
   if (!destructiveAction.test(normalized)) return null
+  // Only unqualified container requests can select the entire database.
+  if (
+    !/^(?:(?:please|can you|could you|would you|i want you to) )*(?:clear(?: out)?|delete|remove|erase|wipe|empty|reset|purge|get rid of|start)\b/u.test(
+      normalized
+    )
+  )
+    return null
+  if (
+    normalized
+      .replace(
+        /\b(?:can|could|would|you|i|want|to|please|clear|out|delete|remove|erase|wipe|empty|reset|purge|get|rid|of|start|over|with|all|every|everything|entire|whole|completely|my|the|this|in|from|inside|on|and|plus|including|calendar|schedule|agenda|events?|dates?|appointments?|meetings?|class(?:es)?|entries|plans?|reminders?|tasks?|to[ -]?dos?)\b/gu,
+        ''
+      )
+      .trim()
+  )
+    return null
 
   const hasContainer = calendarContainer.test(normalized)
   const hasEvents = eventTarget.test(normalized)
@@ -117,6 +136,6 @@ export function parseScopedBulkClearRequest(text: string): ScopedBulkClearReques
     options:
       scope === 'unclear'
         ? ['Events only', 'Reminders only', 'Events and reminders', 'Cancel']
-        : [`All matching ${scope}`, 'Let me choose', 'Cancel']
+        : ['Cancel']
   }
 }

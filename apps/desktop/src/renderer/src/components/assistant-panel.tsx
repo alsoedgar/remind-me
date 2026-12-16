@@ -41,15 +41,25 @@ function bulkDeletePreview(
   if (!snapshot) return []
   const eventIds = new Set(payload.eventIds)
   const reminderIds = new Set(payload.reminderIds)
+  const date = (iso: string, timezone: string) =>
+    new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: timezone }).format(
+      new Date(iso)
+    )
   const preview = [
     ...snapshot.events
       .filter((event) => eventIds.has(event.id))
       .slice(0, 6)
-      .map((event) => `Event · ${event.title}`),
+      .map(
+        (event) =>
+          `${date(event.startUtc, event.allDay ? event.timezone : (payload.window?.timezone ?? event.timezone))} · ${event.title}${event.recurrence ? ' (series)' : ''}`
+      ),
     ...snapshot.reminders
       .filter((reminder) => reminderIds.has(reminder.id))
       .slice(0, 6)
-      .map((reminder) => `Reminder · ${reminder.title}`)
+      .map(
+        (reminder) =>
+          `Reminder · ${reminder.title}${reminder.dueAtUtc ? ' · ' + date(reminder.dueAtUtc, payload.window?.timezone ?? reminder.timezone) : ''}${reminder.recurrence ? ' (series)' : ''}`
+      )
   ].slice(0, 8)
   const remainder = payload.eventIds.length + payload.reminderIds.length - preview.length
   if (remainder > 0) preview.push(`…and ${remainder} more`)

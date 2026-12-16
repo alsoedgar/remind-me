@@ -2537,10 +2537,30 @@ button.agenda-item:hover,
 }
 
 .month-controls {
+  flex-wrap: wrap;
   display: flex;
   gap: var(--space-2);
   align-items: center;
   justify-content: flex-end;
+}
+.calendar-cleanup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+.calendar-cleanup label {
+  display: grid;
+  gap: var(--space-1);
+  font-size: 0.875rem;
+}
+.calendar-cleanup small {
+  flex-basis: 100%;
+  line-height: 1.5;
 }
 
 .icon-button,

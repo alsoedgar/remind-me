@@ -56,6 +56,12 @@ All preview data below is synthetic. The captures are produced by the production
 - Run as a full app, a pinned 420 × 680 mini calendar, or a tiny glance window at sign-in.
 - Customize palettes, density, typography contrast, and paper, frosted-glass, or liquid-glass surfaces.
 
+## Calendar cleanup
+
+Choose **Calendar → Clean up** or type or say “Clear tomorrow”, “Delete all past events”, “Clear future reminders”, “Remove events and reminders next week”, or “Clear completed reminders”. A day without a category defaults to events. Past and future both exclude today in your calendar time zone.
+
+Review the dates and counts before confirming. Date filters keep repeating series, events that cross the boundaries, and reminders without due dates. Completed cleanup keeps repeating reminders. **All dates** includes series and undated items in the chosen categories. Say “undo that” to restore the last cleanup in one step.
+
 ## Choosing assistant models
 
 Change the mode in the assistant sidebar or Settings. The selection persists on this device.

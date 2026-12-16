@@ -31,6 +31,7 @@ import { dayAgendaItems } from './day-agenda'
 import { appearanceFromPreferences, applyAppearanceToDocument } from './theme-runtime'
 import { useCalendarStore } from './store/calendar-store'
 import { useAssistantStore } from './store/assistant-store'
+import { CalendarCleanup } from './components/calendar-cleanup'
 import { useUiStore, type AppRoute } from './store/ui-store'
 import { useVoiceStore } from './store/voice-store'
 import { useWindowStore } from './store/window-store'
@@ -416,6 +417,7 @@ function CalendarView({
     () => new Date(new Date().getFullYear(), new Date().getMonth(), 1)
   )
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
+  const [cleanupDate, setCleanupDate] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const dayAgendaRef = useRef<HTMLElement | null>(null)
   const loadFor = useCalendarStore((state) => state.loadFor)
@@ -493,6 +495,16 @@ function CalendarView({
         </label>
         <div className="month-controls" aria-label="Month navigation">
           <button
+            className="secondary-button"
+            type="button"
+            aria-expanded={Boolean(cleanupDate)}
+            onClick={() =>
+              setCleanupDate(cleanupDate ? null : (selectedDate ?? todayDate(preferences.timezone)))
+            }
+          >
+            Clean up
+          </button>
+          <button
             className="icon-button"
             type="button"
             onClick={() => moveMonth(-1)}
@@ -522,6 +534,13 @@ function CalendarView({
           </button>
         </div>
       </div>
+      {cleanupDate && (
+        <CalendarCleanup
+          key={cleanupDate}
+          initialDate={cleanupDate}
+          onClose={() => setCleanupDate(null)}
+        />
+      )}
       <div className="calendar-browser" data-agenda-open={Boolean(selectedDate)}>
         <div className="calendar-month-pane">
           <div className="calendar-weekdays" aria-hidden="true">
@@ -705,6 +724,15 @@ function CalendarView({
                   ↻ Repeat day
                 </button>
               ) : null}
+              {selectedAgenda.length > 0 && (
+                <button
+                  className="secondary-button"
+                  type="button"
+                  onClick={() => setCleanupDate(selectedDate)}
+                >
+                  Clear day…
+                </button>
+              )}
             </div>
             <div className="calendar-agenda-list" aria-live="polite">
               {selectedAgenda.length ? (

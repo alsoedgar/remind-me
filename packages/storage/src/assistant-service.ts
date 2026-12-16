@@ -12,6 +12,9 @@ import {
   isUndatedReminderQuery,
   normalizeAssistantText,
   parseBulkClearIntent,
+  parseCalendarCleanup,
+  cleanupLabel,
+  cleanupSelection,
   parseProposalReviewCorrection,
   parseProposalReviewQuery,
   parseScopedBulkClearRequest,
@@ -2855,6 +2858,37 @@ export class PersistentAssistantService {
       return this.answerConversation(conversation.id, id, conversationIntent, request.range)
     }
 
+    const previousScope = conversation.dialogueState.pendingClarification
+    const choice = /^(events only|reminders only|events and reminders)[.!]?$/iu.exec(
+      request.text.trim()
+    )
+    const cleanupText =
+      previousScope?.code === 'unclear-scope' &&
+      choice &&
+      /\beverything\b/iu.test(previousScope.sourceText)
+        ? previousScope.sourceText.replace(/\beverything\b/iu, choice[1]!.replace(/ only$/iu, ''))
+        : request.text
+    const cleanup = parseCalendarCleanup(
+      cleanupText,
+      Temporal.Instant.from(new Date().toISOString())
+        .toZonedDateTimeISO(preferences.timezone)
+        .toPlainDate()
+        .toString(),
+      preferences.timezone,
+      preferences.weekStartsOn
+    )
+    if (cleanup) {
+      trace.route = 'calendar'
+      if (activeProposal)
+        return this.respond(conversation.id, id, request.range, {
+          kind: 'answer',
+          text: 'Confirm or cancel your pending change first, then ask me to clean up the calendar again.',
+          relatedEventIds: [],
+          relatedReminderIds: [],
+          receipt: null
+        })
+      return this.stageBulkClear(conversation.id, id, cleanupText, cleanup, request.range)
+    }
     const scopedBulkClear = parseScopedBulkClearRequest(normalizedInput)
     if (scopedBulkClear) {
       const ambiguity = {
@@ -3493,26 +3527,25 @@ export class PersistentAssistantService {
   ): AssistantExchange {
     const allEvents = this.repository.listEvents()
     const allReminders = this.repository.listReminders()
-    const eventIds = intent.scope === 'reminders' ? [] : allEvents.map((event) => event.id)
-    const reminderIds = intent.scope === 'events' ? [] : allReminders.map((reminder) => reminder.id)
+    const selected = cleanupSelection(intent, allEvents, allReminders)
+    const eventIds = selected.events.map((event) => event.id)
+    const reminderIds = selected.reminders.map((reminder) => reminder.id)
+    const qualifier = intent.window
+      ? `${cleanupLabel(intent.window)} (${intent.window.timezone}). Repeating series stay.${intent.window.completedOnly ? '' : ' Events crossing the cutoff and undated reminders stay.'}`
+      : ''
     const selectedCount = eventIds.length + reminderIds.length
 
     if (selectedCount === 0) {
-      const detail =
-        intent.scope === 'events'
+      const detail = intent.window
+        ? `No matching ${intent.scope === 'both' ? 'events or reminders' : intent.scope} ${qualifier}`
+        : intent.scope === 'events'
           ? `Your calendar already has no events. ${allReminders.length} reminder${allReminders.length === 1 ? '' : 's'} will stay as-is.`
           : intent.scope === 'reminders'
             ? `You already have no reminders. ${allEvents.length} event${allEvents.length === 1 ? '' : 's'} will stay as-is.`
             : 'Your calendar already has no events or reminders.'
       return this.respond(conversationId, id, range, {
         kind: 'answer',
-        text: this.groundedReply(
-          conversationId,
-          id,
-          'schedule-summary',
-          [{ key: 'SUMMARY', kind: 'text', value: detail }],
-          ['<SUMMARY> Nothing changed.', 'I checked first: <SUMMARY>']
-        ),
+        text: detail,
         relatedEventIds: [],
         relatedReminderIds: [],
         receipt: null
@@ -3561,8 +3594,15 @@ export class PersistentAssistantService {
 
     const eventLabel = `${eventIds.length} event${eventIds.length === 1 ? '' : 's'}`
     const reminderLabel = `${reminderIds.length} reminder${reminderIds.length === 1 ? '' : 's'}`
-    const summary =
+    const counts =
       intent.scope === 'events'
+        ? eventLabel
+        : intent.scope === 'reminders'
+          ? reminderLabel
+          : `${eventLabel} and ${reminderLabel}`
+    const summary = intent.window
+      ? `Delete ${counts} ${qualifier}`
+      : intent.scope === 'events'
         ? `Delete all ${eventLabel}. ${allReminders.length} reminder${allReminders.length === 1 ? '' : 's'} will stay.`
         : intent.scope === 'reminders'
           ? `Delete all ${reminderLabel}. ${allEvents.length} event${allEvents.length === 1 ? '' : 's'} will stay.`
@@ -3576,7 +3616,13 @@ export class PersistentAssistantService {
       operation: resolved.operation,
       risk: 'destructive',
       status: 'pending',
-      payload: { kind: 'bulk-delete', scope: intent.scope, eventIds, reminderIds },
+      payload: {
+        kind: 'bulk-delete',
+        scope: intent.scope,
+        eventIds,
+        reminderIds,
+        ...(intent.window ? { window: intent.window } : {})
+      },
       resolvedCommand: resolved,
       summary,
       requiresConfirmation: true,
@@ -3585,17 +3631,19 @@ export class PersistentAssistantService {
       updatedAt: createdAt
     })
     this.repository.saveAssistantProposal(proposal)
-    const reply = this.groundedReply(
-      conversationId,
-      id,
-      'proposal',
-      [{ key: 'SUMMARY', kind: 'text', value: summary }],
-      [
-        'I found the items for this destructive review: <SUMMARY> Nothing has changed yet.',
-        'I captured the exact items currently in scope: <SUMMARY> Confirm below only if that is right.',
-        'This clear is ready for review: <SUMMARY> It will be one undoable action after confirmation.'
-      ]
-    )
+    const reply = intent.window
+      ? `${summary} Review the list before confirming. Nothing has changed yet.`
+      : this.groundedReply(
+          conversationId,
+          id,
+          'proposal',
+          [{ key: 'SUMMARY', kind: 'text', value: summary }],
+          [
+            'I found the items for this destructive review: <SUMMARY> Nothing has changed yet.',
+            'I captured the exact items currently in scope: <SUMMARY> Confirm below only if that is right.',
+            'This clear is ready for review: <SUMMARY> It will be one undoable action after confirmation.'
+          ]
+        )
     return this.respond(conversationId, id, range, {
       kind: 'preview',
       text: reply,
@@ -6681,15 +6729,26 @@ export class PersistentAssistantService {
           )
           break
         case 'bulk-delete': {
-          const currentEventIds = this.repository.listEvents().map((event) => event.id)
-          const currentReminderIds = this.repository.listReminders().map((reminder) => reminder.id)
+          const current = cleanupSelection(
+            proposal.payload,
+            this.repository.listEvents(),
+            this.repository.listReminders()
+          )
+          const currentEventIds = current.events.map((event) => event.id)
+          const currentReminderIds = current.reminders.map((reminder) => reminder.id)
+          const stale =
+            (proposal.payload.window &&
+              proposal.payload.window.timezone !== this.repository.getPreferences().timezone) ||
+            [...current.events, ...current.reminders].some(
+              (item) => Date.parse(item.updatedAt) > Date.parse(proposal.createdAt)
+            )
           const eventsUnchanged =
             proposal.payload.scope === 'reminders' ||
             sameIdSet(currentEventIds, proposal.payload.eventIds)
           const remindersUnchanged =
             proposal.payload.scope === 'events' ||
             sameIdSet(currentReminderIds, proposal.payload.reminderIds)
-          if (!eventsUnchanged || !remindersUnchanged) {
+          if (stale || !eventsUnchanged || !remindersUnchanged) {
             throw new Error(
               'Your calendar changed after this review was prepared. Ask me to clear it again so the confirmation has an exact, current count.'
             )

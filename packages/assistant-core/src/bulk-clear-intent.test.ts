@@ -1,4 +1,45 @@
 import { describe, expect, it } from 'vitest'
+import { normalizeVoiceTranscript } from '@remind-me/model-runtime'
+import { parseCalendarCleanup } from './calendar-cleanup'
+
+describe('calendar cleanup', () => {
+  const parse = (text: string) =>
+    parseCalendarCleanup(text, '2026-12-16', 'America/Chicago', 'monday')
+  it.each([
+    ['Clear tomorrow', 'events', '2026-12-17', '2026-12-17'],
+    ['Please clear all past events', 'events', null, '2026-12-15'],
+    ['Delete all future reminders', 'reminders', '2026-12-17', null],
+    [
+      'Clear events and reminders from 2026-12-30 through 2027-01-02',
+      'both',
+      '2026-12-30',
+      '2027-01-02'
+    ],
+    ['Can you clear my schedule next week?', 'events', '2026-12-21', '2026-12-27'],
+    ['Remove reminders before December 28th', 'reminders', null, '2026-12-27']
+  ])('limits %s to local dates', (text, scope, start, end) => {
+    expect(parse(text!)).toMatchObject({ scope, window: { start, end } })
+  })
+  it('only selects completed reminders when explicitly requested', () => {
+    expect(parse(normalizeVoiceTranscript('CLEAR ALL FUTURE EVENTS'))).toEqual(
+      parse('Clear future events')
+    )
+    expect(parse('Clear completed reminders')).toMatchObject({
+      scope: 'reminders',
+      window: { completedOnly: true }
+    })
+  })
+  it.each([
+    'Clear all events except work',
+    'Do not clear tomorrow',
+    'Clear events on 2026-02-30',
+    'Clear events from tomorrow through yesterday',
+    'delete all future events tagged school'
+  ])('rejects %s', (text) => {
+    expect(parse(text)).toBeNull()
+    expect(parseBulkClearIntent(text)).toBeNull()
+  })
+})
 import {
   parseBulkClearIntent,
   parseScopedBulkClearRequest,
