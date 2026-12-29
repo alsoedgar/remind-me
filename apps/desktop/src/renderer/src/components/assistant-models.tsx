@@ -53,6 +53,66 @@ export function ModelSelector(): ReactNode {
   )
 }
 
+export function RemindSpeakToggle(): ReactNode {
+  const { models, busy, update } = useControls()
+  return (
+    <label className="check-label">
+      <input
+        type="checkbox"
+        name="remindSpeak"
+        disabled={busy}
+        checked={models.remindSpeak}
+        onChange={(event) => void update({ remindSpeak: event.target.checked })}
+      />
+      RemindSpeak · Vary reply wording
+    </label>
+  )
+}
+
+export function RemindCoreControls(): ReactNode {
+  const { models, busy, update } = useControls()
+  return (
+    <div className="remindcore-controls">
+      <label className="check-label">
+        <input
+          type="checkbox"
+          name="remindCore"
+          disabled={busy}
+          checked={models.remindCore}
+          onChange={(event) => void update({ remindCore: event.target.checked })}
+        />
+        RemindCore · Recognize paraphrases
+      </label>
+      {models.remindCore ? (
+        <label className="model-threshold">
+          RemindCore confidence
+          <select
+            className="model-selector"
+            name="core-floor"
+            disabled={busy}
+            value={models.coreFloor ?? 0}
+            onChange={(event) =>
+              void update({
+                coreFloor:
+                  event.target.value === '0.9' ? 0.9 : event.target.value === '0.75' ? 0.75 : 0
+              })
+            }
+          >
+            <option value={0}>Model default</option>
+            <option value={0.75}>At least 0.75</option>
+            <option value={0.9}>At least 0.90</option>
+          </select>
+        </label>
+      ) : null}
+      <small className="muted-copy">
+        {models.remindCore
+          ? 'Higher scores filter out more routing and action suggestions. Calendar rules always apply.'
+          : 'Using calendar rules without RemindCore suggestions.'}
+      </small>
+    </div>
+  )
+}
+
 export function ModelSettings({ installed }: { installed: boolean }): ReactNode {
   const { models, busy, update } = useControls()
   const [label, setLabel] = useState('')
@@ -94,52 +154,12 @@ export function ModelSettings({ installed }: { installed: boolean }): ReactNode 
       <p className="muted-copy" aria-live="polite">
         {modes[models.mode][1]}{' '}
         {models.mode === 'local' && !installed
-          ? 'Enable the language pack below to use general chat.'
+          ? 'Enable the language pack to use general chat.'
           : ''}
       </p>
       <small className="muted-copy">
         Auto can share recent chat history when online assistance is enabled. Document sharing is
         separate.
-      </small>
-      {(['remindCore', 'remindSpeak'] as const).map((key) => (
-        <label key={key} className="check-label">
-          <input
-            type="checkbox"
-            name={key}
-            disabled={busy}
-            checked={models[key]}
-            onChange={(event) => void update({ [key]: event.target.checked })}
-          />
-          {key === 'remindCore'
-            ? 'RemindCore · Recognize paraphrases'
-            : 'RemindSpeak · Vary reply wording'}
-        </label>
-      ))}
-      {models.remindCore ? (
-        <label className="model-threshold">
-          RemindCore confidence
-          <select
-            className="model-selector"
-            name="core-floor"
-            disabled={busy}
-            value={models.coreFloor ?? 0}
-            onChange={(event) =>
-              void update({
-                coreFloor:
-                  event.target.value === '0.9' ? 0.9 : event.target.value === '0.75' ? 0.75 : 0
-              })
-            }
-          >
-            <option value={0}>Model default</option>
-            <option value={0.75}>At least 0.75</option>
-            <option value={0.9}>At least 0.90</option>
-          </select>
-        </label>
-      ) : null}
-      <small className="muted-copy">
-        {models.remindCore
-          ? 'Higher scores filter out more routing and action suggestions. Calendar rules always apply.'
-          : 'Using calendar rules without RemindCore suggestions.'}
       </small>
       <h3>Saved prompts</h3>
       <p className="muted-copy">
