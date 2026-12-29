@@ -1916,7 +1916,7 @@ function documentTimezone(
         new Intl.DateTimeFormat('en-US', { timeZone: iana }).format()
         return { timezone: iana, origin: 'document', evidence: [block.id] }
       } catch {
-        // Continue to a known abbreviation or the calendar default.
+        // Invalid IANA zone; try abbreviations or the calendar default.
       }
     }
     const abbreviation = /\b(?:UTC|GMT|EST|EDT|CST|CDT|MST|MDT|PST|PDT)\b/u.exec(

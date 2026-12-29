@@ -330,7 +330,6 @@ describe('optional OpenAI connection', () => {
     }
     const { service } = await setup(async () => response(envelope))
     await connect(service)
-    // Use real default profile/style contracts, as provided by the assistant service.
     const { assistantProfileSchema, responseStyleSchema } = await import('@remind-me/contracts')
     const input = {
       text: 'Where is design review?',

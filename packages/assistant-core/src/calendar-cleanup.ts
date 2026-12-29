@@ -41,7 +41,13 @@ function day(text: string, today: Temporal.PlainDate): Temporal.PlainDate | null
     : result
 }
 
-// Require a complete match. Extra restrictions like "except work" must never be discarded.
+/**
+ * Parses a bulk calendar cleanup request into a scope and date window.
+ *
+ * Requires a complete match and returns `null` if the text includes extra
+ * qualifiers (such as exclusions like "except work") so restrictions are never
+ * silently discarded.
+ */
 export function parseCalendarCleanup(
   text: string,
   localDate: string,
@@ -124,6 +130,7 @@ export function parseCalendarCleanup(
   return { scope, window }
 }
 
+/** Formats a cleanup window as a concise user-facing phrase for confirmation prompts. */
 export function cleanupLabel(window: CleanupWindow): string {
   if (window.completedOnly) return 'marked complete'
   if (!window.start) return `through ${window.end}`
@@ -133,6 +140,12 @@ export function cleanupLabel(window: CleanupWindow): string {
     : `from ${window.start} through ${window.end}`
 }
 
+/**
+ * Selects non-recurring events and reminders wholly covered by the cleanup intent.
+ *
+ * When a date window is present, recurring items are excluded so partial date
+ * clears do not unexpectedly delete entire series.
+ */
 export function cleanupSelection(
   intent: BulkClearIntent,
   events: EventEntity[],

@@ -2025,7 +2025,7 @@ h3,
   }
 }
 
-/* Phase 1 application surfaces */
+/* Application surfaces */
 
 select,
 textarea {
@@ -7962,7 +7962,7 @@ button.agenda-item:hover,
     var(--shadow-offset-md);
 }
 
-/* Apple-inspired liquid material: translucent layers, specular edges, and soft depth. */
+/* Apple-inspired liquid material: translucent layers, specular edges, and soft depth */
 
 :root[data-surface='liquid'] {
   --liquid-radius: 1.45rem;

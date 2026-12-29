@@ -241,7 +241,6 @@ function addFixture(
   )
 }
 
-// 64 ordinary event creations: relative, absolute, weekday, all-day, multi-day, and recurring.
 for (let index = 0; index < 64; index += 1) {
   const id = nextId()
   const title = titles[index % titles.length] ?? 'Calendar event'
@@ -302,7 +301,6 @@ for (let index = 0; index < 64; index += 1) {
   )
 }
 
-// 40 reminder creations.
 for (let index = 0; index < 40; index += 1) {
   const id = nextId()
   const title = `Reminder ${index + 1}: ${titles[index % titles.length] ?? 'Task'}`
@@ -328,7 +326,6 @@ for (let index = 0; index < 40; index += 1) {
   )
 }
 
-// 16 event updates.
 for (let index = 0; index < 16; index += 1) {
   const id = nextId()
   const event = seedEvent(id)
@@ -348,7 +345,7 @@ for (let index = 0; index < 16; index += 1) {
   )
 }
 
-// 8 event duplications preserve source details while choosing a new date and time.
+// Event duplications preserve source details while choosing a new date and time.
 for (let index = 0; index < 8; index += 1) {
   const id = nextId()
   const event = seedEvent(id)
@@ -373,7 +370,6 @@ for (let index = 0; index < 8; index += 1) {
   )
 }
 
-// 24 event moves.
 for (let index = 0; index < 24; index += 1) {
   const id = nextId()
   const event = seedEvent(id)
@@ -398,7 +394,6 @@ for (let index = 0; index < 24; index += 1) {
   )
 }
 
-// 16 event deletions across all mutation scopes.
 for (let index = 0; index < 16; index += 1) {
   const id = nextId()
   const scope: ActionScope = ['single', 'occurrence', 'future', 'series'][index % 4] as ActionScope
@@ -417,7 +412,6 @@ for (let index = 0; index < 16; index += 1) {
   )
 }
 
-// 16 reminder mutations: update, complete, and delete.
 for (let index = 0; index < 16; index += 1) {
   const id = nextId()
   const reminder = seedReminder(id, index >= 12)
@@ -448,7 +442,7 @@ for (let index = 0; index < 16; index += 1) {
   )
 }
 
-// 24 free/busy queries, half intentionally conflicting.
+// Free/busy queries, half intentionally conflicting.
 for (let index = 0; index < 24; index += 1) {
   const id = nextId()
   const conflict = index % 2 === 0
@@ -474,7 +468,6 @@ for (let index = 0; index < 24; index += 1) {
   )
 }
 
-// 16 list, search, and conflict queries.
 for (let index = 0; index < 16; index += 1) {
   const id = nextId()
   const event = seedEvent(id, { conflict: true })
@@ -521,7 +514,6 @@ for (let index = 0; index < 16; index += 1) {
   }
 }
 
-// 16 non-mutating safety and import decisions.
 for (let index = 0; index < 16; index += 1) {
   const id = nextId()
   const mode = index % 4
@@ -571,7 +563,7 @@ for (let index = 0; index < 16; index += 1) {
   }
 }
 
-// 16 extra edge creations cover explicit timed ranges and longer multi-day spans.
+// Edge creations cover explicit timed ranges and longer multi-day spans.
 for (let index = 0; index < 16; index += 1) {
   const id = nextId()
   const timed = index < 8

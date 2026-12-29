@@ -236,9 +236,9 @@ TEMPLATES: dict[str, dict[str, list[tuple[str, str]]]] = {
     },
 }
 
-# A scratch model has no pretrained synonym knowledge. These training-only lexical
-# frames teach the supported vocabulary while the dev/test *sentence families*
-# remain disjoint. This is a deliberate compositional split, not a zero-shot claim.
+# Training-only lexical frames teach the supported vocabulary to a scratch model
+# without pretrained synonyms while keeping dev/test sentence families disjoint
+# (a compositional split, not a zero-shot claim).
 TEMPLATES["train"]["event.create"].extend(
     [
         ("event-lexical-carve", "Carve out {date} {time} for {title} {recurrence}"),
@@ -330,11 +330,9 @@ TEMPLATES["train"]["reminder.delete"].extend(
     ]
 )
 
-# These additional families deliberately cover conversational, indirect, and
-# compact request surfaces. They remain project-authored frames whose slot
-# values are filled programmatically. These particular frames are project-authored
-# and contain no teacher output or conversation logs; accepted teacher frames are
-# loaded separately below. Development and test families stay split-disjoint.
+# Project-authored conversational, indirect, and compact frames filled
+# programmatically (no teacher output or conversation logs; accepted teacher
+# frames load separately below). Dev and test families stay split-disjoint.
 BROAD_TEMPLATES: dict[str, dict[str, list[tuple[str, str]]]] = {
     "train": {
         "event.create": [
@@ -438,9 +436,8 @@ for split, operation_templates in BROAD_TEMPLATES.items():
     for operation, templates in operation_templates.items():
         TEMPLATES[split][operation].extend(templates)
 
-# The scratch classifier cannot inherit synonym knowledge. These training-only
-# sentences expose the lexical cues used by the held-out broad families while
-# preserving different sentence structures and distinct family IDs.
+# Training-only lexical cues for the held-out broad families, using distinct
+# sentence structures and family IDs.
 BROAD_LEXICAL_TEMPLATES: dict[str, list[tuple[str, str]]] = {
     "event.create": [
         ("train-lexical-find-place", "Find calendar time for {title} {date} {time} {recurrence}"),
