@@ -14,7 +14,6 @@ import {
   applyAppearanceToDocument,
   type AppliedAppearance
 } from '../theme-runtime'
-import { useUiStore } from '../store/ui-store'
 
 interface ThemeCustomizerProps {
   preferences: PreferencesEntity
@@ -94,7 +93,6 @@ export function ThemeCustomizer({
   const persistedAppearance = appearanceFromPreferences(preferences)
   const persistedAppearanceRef = useRef(persistedAppearance)
   const persistedTransparencyRef = useRef(transparentWindow)
-  const setAppTheme = useUiStore((state) => state.setTheme)
   const [themeId, setThemeId] = useState<ThemeId>(persistedAppearance.themeId)
   const [palette, setPalette] = useState<ThemePalette>(persistedAppearance.palette)
   const [surfaceStyle, setSurfaceStyle] = useState<SurfaceStyle>(persistedAppearance.surfaceStyle)
@@ -146,8 +144,8 @@ export function ThemeCustomizer({
   const saveAppearance = async (
     nextSavedThemes = savedThemes,
     nextThemeId = themeId
-  ): Promise<boolean> => {
-    const saved = await onSave(
+  ): Promise<boolean> =>
+    onSave(
       appearanceUpdate(
         nextThemeId,
         palette,
@@ -158,9 +156,6 @@ export function ThemeCustomizer({
         nextSavedThemes
       )
     )
-    if (saved) setAppTheme(nextThemeId)
-    return saved
-  }
   const updatePaletteColor = (key: keyof ThemePalette, value: string): void => {
     setThemeId('custom')
     setPalette((current) => ({ ...current, [key]: value }))
@@ -241,168 +236,173 @@ export function ThemeCustomizer({
         })}
       </div>
 
-      <div className="theme-editor-grid">
-        <div className="palette-editor">
-          <div className="theme-subheading">
-            <div>
-              <strong>Palette</strong>
-              <small>Every important color is editable.</small>
+      <details className="settings-inline-details theme-customizer-disclosure">
+        <summary>Customize colors &amp; surface</summary>
+        <div className="theme-customizer-body">
+          <div className="theme-editor-grid">
+            <div className="palette-editor">
+              <div className="theme-subheading">
+                <div>
+                  <strong>Palette</strong>
+                  <small>Every important color is editable.</small>
+                </div>
+                <div className="palette-build-actions">
+                  <button type="button" onClick={() => buildPalette('light')}>
+                    Build light
+                  </button>
+                  <button type="button" onClick={() => buildPalette('dark')}>
+                    Build dark
+                  </button>
+                </div>
+              </div>
+              <div className="palette-color-grid">
+                {paletteFields.map((field) => (
+                  <label className="palette-color-field" key={field.key}>
+                    <span>{field.label}</span>
+                    <span>
+                      <input
+                        type="color"
+                        value={palette[field.key]}
+                        onChange={(event) => updatePaletteColor(field.key, event.target.value)}
+                        aria-label={`${field.label} color`}
+                      />
+                      <code>{palette[field.key]}</code>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              <div className="contrast-status" data-passes={contrast.passesAA}>
+                <span aria-hidden="true">{contrast.passesAA ? '✓' : '!'}</span>
+                <p>
+                  <strong>{contrast.passesAA ? 'Comfortable contrast' : 'Low contrast'}</strong>
+                  <small>
+                    Text {contrast.primary.toFixed(1)}:1 · quiet text {contrast.muted.toFixed(1)}:1
+                  </small>
+                </p>
+              </div>
             </div>
-            <div className="palette-build-actions">
-              <button type="button" onClick={() => buildPalette('light')}>
-                Build light
-              </button>
-              <button type="button" onClick={() => buildPalette('dark')}>
-                Build dark
-              </button>
-            </div>
-          </div>
-          <div className="palette-color-grid">
-            {paletteFields.map((field) => (
-              <label className="palette-color-field" key={field.key}>
-                <span>{field.label}</span>
-                <span>
-                  <input
-                    type="color"
-                    value={palette[field.key]}
-                    onChange={(event) => updatePaletteColor(field.key, event.target.value)}
-                    aria-label={`${field.label} color`}
-                  />
-                  <code>{palette[field.key]}</code>
-                </span>
-              </label>
-            ))}
-          </div>
-          <div className="contrast-status" data-passes={contrast.passesAA}>
-            <span aria-hidden="true">{contrast.passesAA ? '✓' : '!'}</span>
-            <p>
-              <strong>{contrast.passesAA ? 'Comfortable contrast' : 'Low contrast'}</strong>
-              <small>
-                Text {contrast.primary.toFixed(1)}:1 · quiet text {contrast.muted.toFixed(1)}:1
-              </small>
-            </p>
-          </div>
-        </div>
 
-        <div className="surface-editor">
-          <div className="theme-subheading">
-            <div>
-              <strong>Surface</strong>
-              <small>Choose how solid or glassy the app feels.</small>
+            <div className="surface-editor">
+              <div className="theme-subheading">
+                <div>
+                  <strong>Surface</strong>
+                  <small>Choose how solid or glassy the app feels.</small>
+                </div>
+              </div>
+              <div className="surface-options" role="radiogroup" aria-label="Surface style">
+                {surfaceOptions.map((option) => (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={surfaceStyle === option.id}
+                    data-active={surfaceStyle === option.id}
+                    data-surface-preview={option.id}
+                    key={option.id}
+                    onClick={() => setSurfaceStyle(option.id)}
+                  >
+                    <span aria-hidden="true" />
+                    <strong>{option.name}</strong>
+                    <small>{option.description}</small>
+                  </button>
+                ))}
+              </div>
+              {surfaceStyle !== 'paper' ? (
+                <div className="glass-controls">
+                  <label>
+                    <span>
+                      Opacity <output>{glassOpacity}%</output>
+                    </span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="1"
+                      value={glassOpacity}
+                      onChange={(event) => setGlassOpacity(Number(event.target.value))}
+                    />
+                  </label>
+                  <label>
+                    <span>
+                      Blur <output>{glassBlur}px</output>
+                    </span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="48"
+                      value={glassBlur}
+                      onChange={(event) => setGlassBlur(Number(event.target.value))}
+                    />
+                  </label>
+                  <label>
+                    <span>
+                      Color depth <output>{glassSaturation}%</output>
+                    </span>
+                    <input
+                      type="range"
+                      min="90"
+                      max="160"
+                      value={glassSaturation}
+                      onChange={(event) => setGlassSaturation(Number(event.target.value))}
+                    />
+                  </label>
+                </div>
+              ) : null}
             </div>
           </div>
-          <div className="surface-options" role="radiogroup" aria-label="Surface style">
-            {surfaceOptions.map((option) => (
-              <button
-                type="button"
-                role="radio"
-                aria-checked={surfaceStyle === option.id}
-                data-active={surfaceStyle === option.id}
-                data-surface-preview={option.id}
-                key={option.id}
-                onClick={() => setSurfaceStyle(option.id)}
+
+          <div className="saved-palette-row">
+            <label>
+              Saved palettes
+              <select
+                value={selectedSavedId}
+                onChange={(event) => {
+                  const id = event.target.value
+                  setSelectedSavedId(id)
+                  const saved = savedThemes.find((item) => item.id === id)
+                  if (!saved) {
+                    setPaletteName('My palette')
+                    return
+                  }
+                  setThemeId('custom')
+                  setPalette(saved.palette)
+                  setPaletteName(saved.name)
+                }}
               >
-                <span aria-hidden="true" />
-                <strong>{option.name}</strong>
-                <small>{option.description}</small>
-              </button>
-            ))}
+                <option value="">New palette</option>
+                {savedThemes.map((saved) => (
+                  <option value={saved.id} key={saved.id}>
+                    {saved.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Palette name
+              <input
+                value={paletteName}
+                maxLength={32}
+                onChange={(event) => setPaletteName(event.target.value)}
+              />
+            </label>
+            <button
+              className="secondary-button"
+              type="button"
+              disabled={busy || (!selectedSavedId && savedThemes.length >= 8)}
+              onClick={() => void saveNamedPalette()}
+            >
+              {selectedSavedId ? 'Update named palette' : 'Save named palette'}
+            </button>
+            <button
+              className="text-button"
+              type="button"
+              disabled={busy || !selectedSavedId}
+              onClick={() => void deleteNamedPalette()}
+            >
+              Delete
+            </button>
           </div>
-          {surfaceStyle !== 'paper' ? (
-            <div className="glass-controls">
-              <label>
-                <span>
-                  Opacity <output>{glassOpacity}%</output>
-                </span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={glassOpacity}
-                  onChange={(event) => setGlassOpacity(Number(event.target.value))}
-                />
-              </label>
-              <label>
-                <span>
-                  Blur <output>{glassBlur}px</output>
-                </span>
-                <input
-                  type="range"
-                  min="0"
-                  max="48"
-                  value={glassBlur}
-                  onChange={(event) => setGlassBlur(Number(event.target.value))}
-                />
-              </label>
-              <label>
-                <span>
-                  Color depth <output>{glassSaturation}%</output>
-                </span>
-                <input
-                  type="range"
-                  min="90"
-                  max="160"
-                  value={glassSaturation}
-                  onChange={(event) => setGlassSaturation(Number(event.target.value))}
-                />
-              </label>
-            </div>
-          ) : null}
         </div>
-      </div>
-
-      <div className="saved-palette-row">
-        <label>
-          Saved palettes
-          <select
-            value={selectedSavedId}
-            onChange={(event) => {
-              const id = event.target.value
-              setSelectedSavedId(id)
-              const saved = savedThemes.find((item) => item.id === id)
-              if (!saved) {
-                setPaletteName('My palette')
-                return
-              }
-              setThemeId('custom')
-              setPalette(saved.palette)
-              setPaletteName(saved.name)
-            }}
-          >
-            <option value="">New palette</option>
-            {savedThemes.map((saved) => (
-              <option value={saved.id} key={saved.id}>
-                {saved.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Palette name
-          <input
-            value={paletteName}
-            maxLength={32}
-            onChange={(event) => setPaletteName(event.target.value)}
-          />
-        </label>
-        <button
-          className="secondary-button"
-          type="button"
-          disabled={busy || (!selectedSavedId && savedThemes.length >= 8)}
-          onClick={() => void saveNamedPalette()}
-        >
-          {selectedSavedId ? 'Update named palette' : 'Save named palette'}
-        </button>
-        <button
-          className="text-button"
-          type="button"
-          disabled={busy || !selectedSavedId}
-          onClick={() => void deleteNamedPalette()}
-        >
-          Delete
-        </button>
-      </div>
+      </details>
 
       <div className="appearance-save-row">
         <p>Preview is live. Changes stay only after you save them.</p>

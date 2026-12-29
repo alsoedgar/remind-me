@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { isThemeId } from '@remind-me/ui'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type {
   AppInfo,
   AppWindowMode,
@@ -25,7 +24,7 @@ import { DesktopWidget } from './components/desktop-widget'
 import { DocumentImportDialog } from './components/document-import-dialog'
 import { CanvasAssignments } from './components/canvas-assignments'
 import { OnlineAiConnection } from './components/online-ai-connection'
-import { ModelSettings } from './components/assistant-models'
+import { ModelSettings, RemindCoreControls, RemindSpeakToggle } from './components/assistant-models'
 import { ThemeCustomizer } from './components/theme-customizer'
 import { dayAgendaItems } from './day-agenda'
 import { appearanceFromPreferences, applyAppearanceToDocument } from './theme-runtime'
@@ -1081,21 +1080,59 @@ function RemindersView({
   )
 }
 
+type SettingsTab = 'general' | 'appearance' | 'assistant' | 'connections' | 'data'
+
+const settingsTabs: ReadonlyArray<{ id: SettingsTab; label: string }> = [
+  { id: 'general', label: 'General' },
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'assistant', label: 'Assistant' },
+  { id: 'connections', label: 'Connections' },
+  { id: 'data', label: 'Data' }
+]
+
+const RESPONSE_STYLE_SAVE_DELAY_MS = 350
+
+function supportedTimeZones(): string[] {
+  if (typeof Intl.supportedValuesOf !== 'function') return []
+  try {
+    return Intl.supportedValuesOf('timeZone')
+  } catch {
+    return []
+  }
+}
+
+function isValidTimeZone(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 64) return false
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: trimmed }).format()
+    return true
+  } catch {
+    return false
+  }
+}
+
 function SettingsDisclosure({
   eyebrow,
   title,
   defaultOpen = false,
+  className,
   children
 }: {
   eyebrow: string
   title: ReactNode
   defaultOpen?: boolean
+  className?: string
   children: ReactNode
 }): ReactNode {
   const [open, setOpen] = useState(defaultOpen)
   return (
     <details
-      className="paper-card settings-section settings-disclosure"
+      className={
+        className
+          ? `paper-card settings-section settings-disclosure ${className}`
+          : 'paper-card settings-section settings-disclosure'
+      }
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
@@ -1131,6 +1168,7 @@ function SettingsView({
   const voiceWarming = useVoiceStore((state) => state.warming)
   const initializeVoice = useVoiceStore((state) => state.initialize)
   const warmVoice = useVoiceStore((state) => state.warm)
+  const [activeTab, setActiveTab] = useState<SettingsTab>('general')
   const [timezone, setTimezone] = useState(snapshot.preferences.timezone)
   const [preferredName, setPreferredName] = useState(
     snapshot.preferences.assistantProfile.preferredName
@@ -1138,11 +1176,21 @@ function SettingsView({
   const [customInstructions, setCustomInstructions] = useState(
     snapshot.preferences.assistantProfile.customInstructions
   )
+  const [draftResponseStyle, setDraftResponseStyle] = useState<ResponseStyle>(
+    snapshot.preferences.responseStyle
+  )
   const [deleteArmed, setDeleteArmed] = useState(false)
   const [deleteConfirmation, setDeleteConfirmation] = useState('')
   const [flexModel, setFlexModel] = useState<FlexModelStatus | null>(null)
   const [flexModelBusy, setFlexModelBusy] = useState(false)
   const [flexModelMessage, setFlexModelMessage] = useState<string | null>(null)
+  const styleSaveTimerRef = useRef<number | null>(null)
+  const pendingStyleRef = useRef<ResponseStyle | null>(null)
+  const updatePreferencesRef = useRef(updatePreferences)
+  const tabButtonRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({})
+  useEffect(() => {
+    updatePreferencesRef.current = updatePreferences
+  }, [updatePreferences])
   useEffect(() => setTimezone(snapshot.preferences.timezone), [snapshot.preferences.timezone])
   useEffect(
     () => setPreferredName(snapshot.preferences.assistantProfile.preferredName),
@@ -1151,6 +1199,21 @@ function SettingsView({
   useEffect(
     () => setCustomInstructions(snapshot.preferences.assistantProfile.customInstructions),
     [snapshot.preferences.assistantProfile.customInstructions]
+  )
+  useEffect(() => {
+    if (pendingStyleRef.current === null) setDraftResponseStyle(snapshot.preferences.responseStyle)
+  }, [snapshot.preferences.responseStyle])
+  useEffect(
+    () => () => {
+      if (styleSaveTimerRef.current !== null) {
+        window.clearTimeout(styleSaveTimerRef.current)
+        styleSaveTimerRef.current = null
+      }
+      const pending = pendingStyleRef.current
+      pendingStyleRef.current = null
+      if (pending) void updatePreferencesRef.current({ responseStyle: pending })
+    },
+    []
   )
   useEffect(() => {
     void initializeVoice()
@@ -1181,7 +1244,18 @@ function SettingsView({
       unsubscribe()
     }
   }, [])
-  const responseStyle = snapshot.preferences.responseStyle
+
+  const timeZoneOptions = useMemo(() => {
+    const supported = supportedTimeZones()
+    if (supported.length === 0) return supported
+    return supported.includes(snapshot.preferences.timezone)
+      ? supported
+      : [snapshot.preferences.timezone, ...supported]
+  }, [snapshot.preferences.timezone])
+  const trimmedTimezone = timezone.trim()
+  const timezoneValid = isValidTimeZone(trimmedTimezone)
+  const timezoneDirty = trimmedTimezone !== snapshot.preferences.timezone
+  const loginLaunchUnsupported = appInfo !== null && !['win32', 'darwin'].includes(appInfo.platform)
   const responseAdaptation = snapshot.preferences.responseAdaptation
   const assistantProfile = snapshot.preferences.assistantProfile
   const flexModelInstalled = Boolean(
@@ -1193,10 +1267,67 @@ function SettingsView({
     normalizedPreferredName !== assistantProfile.preferredName ||
     normalizedCustomInstructions !== assistantProfile.customInstructions
   const activeResponsePreset = responseStylePresets.find(
-    (preset) => JSON.stringify(preset.style) === JSON.stringify(responseStyle)
+    (preset) => JSON.stringify(preset.style) === JSON.stringify(draftResponseStyle)
   )?.id
-  const updateResponseStyle = (patch: Partial<ResponseStyle>): void => {
-    void updatePreferences({ responseStyle: { ...responseStyle, ...patch } })
+  const diagnosticsHasError = Boolean(
+    appInfo?.release.error ||
+    appInfo?.database.error ||
+    appInfo?.planner.error ||
+    appInfo?.speaker.error ||
+    appInfo?.planScan.error ||
+    voiceRuntime?.error
+  )
+  const diagnosticsTitle =
+    appInfo === null
+      ? 'Checking installation…'
+      : diagnosticsHasError
+        ? 'Needs attention'
+        : appInfo.release.status === 'verified'
+          ? 'Offline package verified'
+          : 'Safe fallbacks are active'
+
+  const clearPendingStyleSave = (): void => {
+    if (styleSaveTimerRef.current !== null) {
+      window.clearTimeout(styleSaveTimerRef.current)
+      styleSaveTimerRef.current = null
+    }
+    pendingStyleRef.current = null
+  }
+  const saveResponseStyleImmediately = (nextStyle: ResponseStyle): void => {
+    clearPendingStyleSave()
+    setDraftResponseStyle(nextStyle)
+    void updatePreferences({ responseStyle: nextStyle })
+  }
+  const queueResponseStyleSave = (patch: Partial<ResponseStyle>): void => {
+    const baseStyle = pendingStyleRef.current ?? draftResponseStyle
+    const nextStyle = { ...baseStyle, ...patch }
+    setDraftResponseStyle(nextStyle)
+    pendingStyleRef.current = nextStyle
+    if (styleSaveTimerRef.current !== null) window.clearTimeout(styleSaveTimerRef.current)
+    styleSaveTimerRef.current = window.setTimeout(() => {
+      styleSaveTimerRef.current = null
+      const pending = pendingStyleRef.current
+      pendingStyleRef.current = null
+      if (pending) void updatePreferencesRef.current({ responseStyle: pending })
+    }, RESPONSE_STYLE_SAVE_DELAY_MS)
+  }
+  const saveTimezone = (): void => {
+    if (busy || !timezoneValid || !timezoneDirty) return
+    void updatePreferences({ timezone: trimmedTimezone })
+  }
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    let nextIndex: number
+    if (event.key === 'ArrowRight') nextIndex = (index + 1) % settingsTabs.length
+    else if (event.key === 'ArrowLeft')
+      nextIndex = (index - 1 + settingsTabs.length) % settingsTabs.length
+    else if (event.key === 'Home') nextIndex = 0
+    else if (event.key === 'End') nextIndex = settingsTabs.length - 1
+    else return
+    event.preventDefault()
+    const nextTab = settingsTabs[nextIndex]
+    if (!nextTab) return
+    setActiveTab(nextTab.id)
+    tabButtonRefs.current[nextTab.id]?.focus()
   }
   const saveAssistantProfile = async (): Promise<void> => {
     await updatePreferences({
@@ -1257,988 +1388,1119 @@ function SettingsView({
           : `${flexModel?.profile.threads ?? 1}-thread portable CPU`
 
   return (
-    <div className="settings-grid">
-      <div className="settings-side-stack settings-primary-stack">
-        <section className="paper-card settings-section">
-          <ThemeCustomizer
-            preferences={snapshot.preferences}
-            nativeBackdrop={appInfo?.appearance.nativeBackdrop ?? false}
-            transparentWindow={appInfo?.appearance.transparentWindow ?? false}
-            nativeBackdropLabel={appInfo?.appearance.label ?? 'Checking glass support…'}
-            busy={busy}
-            onSave={updatePreferences}
-          />
-        </section>
-        <section className="paper-card settings-section">
-          <p className="eyebrow">Calendar display</p>
-          <h2>Fit the planner to your day</h2>
-          <div className="settings-form-grid">
-            <label>
-              Density
-              <select
-                value={snapshot.preferences.density}
-                onChange={(event) =>
-                  void updatePreferences({
-                    density: event.target.value as 'comfortable' | 'compact'
-                  })
-                }
-              >
-                <option value="comfortable">Comfortable</option>
-                <option value="compact">Compact</option>
-              </select>
-            </label>
-            <label>
-              Week starts on
-              <select
-                value={snapshot.preferences.weekStartsOn}
-                onChange={(event) =>
-                  void updatePreferences({ weekStartsOn: event.target.value as Weekday })
-                }
-              >
-                <option value="monday">Monday</option>
-                <option value="sunday">Sunday</option>
-                <option value="saturday">Saturday</option>
-              </select>
-            </label>
-            <label className="full-field">
-              Timezone
-              <span className="inline-save-field">
-                <input value={timezone} onChange={(event) => setTimezone(event.target.value)} />
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={() => void updatePreferences({ timezone })}
-                >
-                  Save
-                </button>
-              </span>
-            </label>
-            <label className="check-label full-field">
-              <input
-                type="checkbox"
-                checked={snapshot.preferences.notificationsEnabled}
-                onChange={(event) =>
-                  void updatePreferences({ notificationsEnabled: event.target.checked })
-                }
-              />
-              Show native reminder notifications
-            </label>
-            <label className="check-label full-field">
-              <input
-                type="checkbox"
-                checked={snapshot.preferences.reduceMotion}
-                onChange={(event) => void updatePreferences({ reduceMotion: event.target.checked })}
-              />
-              Reduce interface motion
-            </label>
-          </div>
-        </section>
-        <section className="paper-card settings-section personal-assistant-settings">
-          <div className="settings-heading-with-count">
-            <span>
-              <p className="eyebrow">Personal assistant</p>
-              <h2>A little context, kept local</h2>
-            </span>
-            <span className="count-chip">{assistantProfile.memories.length}/20 memories</span>
-          </div>
-          <p className="muted-copy">
-            Choose what Remind Me may use to personalize replies. This profile stays on this device
-            and is not erased when you clear a conversation.
-          </p>
-          <form
-            className="assistant-profile-form"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void saveAssistantProfile()
+    <div className="settings-shell">
+      <div className="settings-tabs" role="tablist" aria-label="Settings categories">
+        {settingsTabs.map((tab, index) => (
+          <button
+            key={tab.id}
+            ref={(element) => {
+              tabButtonRefs.current[tab.id] = element
             }}
+            type="button"
+            role="tab"
+            id={`settings-tab-${tab.id}`}
+            aria-selected={activeTab === tab.id}
+            aria-controls={`settings-panel-${tab.id}`}
+            tabIndex={activeTab === tab.id ? 0 : -1}
+            data-active={activeTab === tab.id}
+            onClick={() => setActiveTab(tab.id)}
+            onKeyDown={(event) => handleTabKeyDown(event, index)}
           >
-            <div className="assistant-profile-fields">
-              <label>
-                What should I call you?
-                <input
-                  autoComplete="name"
-                  maxLength={80}
-                  placeholder="Your preferred name"
-                  value={preferredName}
-                  onChange={(event) => setPreferredName(event.target.value)}
-                />
-              </label>
-              <label>
-                Custom assistant guidance
-                <textarea
-                  maxLength={2000}
-                  placeholder="For example: keep answers direct and call study blocks focus time."
-                  rows={3}
-                  value={customInstructions}
-                  onChange={(event) => setCustomInstructions(event.target.value)}
-                />
-              </label>
-            </div>
-            <div className="assistant-profile-actions">
-              <label className="check-label assistant-memory-toggle">
-                <input
-                  type="checkbox"
-                  checked={assistantProfile.memoryEnabled}
-                  disabled={busy}
-                  onChange={(event) =>
-                    void updatePreferences({
-                      assistantProfile: {
-                        ...assistantProfile,
-                        memoryEnabled: event.target.checked
-                      }
-                    })
-                  }
-                />
-                <span>
-                  <strong>Use approved memory</strong>
-                  <small>Off keeps saved notes, but stops using or adding them.</small>
-                </span>
-              </label>
-              <button
-                className="primary-button"
-                type="submit"
-                disabled={busy || !assistantProfileDirty}
-              >
-                Save profile
-              </button>
-            </div>
-          </form>
-          <div className="approved-memory-panel">
-            <div className="approved-memory-heading">
-              <strong>Approved memories</strong>
-              <small>Say “remember…” in chat to add one.</small>
-            </div>
-            {assistantProfile.memories.length ? (
-              <ul className="approved-memory-list">
-                {assistantProfile.memories.map((memory, index) => (
-                  <li key={`${memory}-${index}`}>
-                    <span>{memory}</span>
-                    <button
-                      className="approved-memory-remove"
-                      type="button"
-                      disabled={busy}
-                      aria-label={`Forget: ${memory}`}
-                      title="Forget this memory"
-                      onClick={() => void removeAssistantMemory(index)}
-                    >
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="approved-memory-empty">Nothing has been saved here yet.</p>
-            )}
-          </div>
-        </section>
-        <section className="paper-card settings-section assistant-style-settings">
-          <p className="eyebrow">Assistant voice</p>
-          <h2>Make the replies sound like you</h2>
-          <p className="muted-copy">
-            The original scratch-trained RemindSpeak model chooses and combines local phrasing
-            around protected calendar facts. Together with RemindCore, it is the always-installed
-            default assistant; these controls shape its voice without changing calendar facts.
-          </p>
-          <div className="response-style-presets" role="radiogroup" aria-label="Reply style preset">
-            {responseStylePresets.map((preset) => (
-              <button
-                type="button"
-                role="radio"
-                aria-checked={activeResponsePreset === preset.id}
-                data-active={activeResponsePreset === preset.id}
-                key={preset.id}
-                onClick={() => void updatePreferences({ responseStyle: preset.style })}
-              >
-                <strong>{preset.name}</strong>
-                <small>{preset.description}</small>
-              </button>
-            ))}
-          </div>
-          <div className="response-style-controls">
-            {responseStyleDials.map((dial) => (
-              <label key={dial.key}>
-                <span>
-                  <strong>{dial.label}</strong>
-                  <output>{Math.round(responseStyle[dial.key] * 100)}%</output>
-                </span>
-                <input
-                  type="range"
-                  min="0"
-                  max="1"
-                  step="0.05"
-                  value={responseStyle[dial.key]}
-                  aria-label={dial.label}
-                  onChange={(event) =>
-                    updateResponseStyle({ [dial.key]: event.currentTarget.valueAsNumber })
-                  }
-                />
-                <span className="range-labels" aria-hidden="true">
-                  <small>{dial.low}</small>
-                  <small>{dial.high}</small>
-                </span>
-              </label>
-            ))}
-            <label className="check-label response-contractions">
-              <input
-                type="checkbox"
-                checked={responseStyle.contractions}
-                onChange={(event) => updateResponseStyle({ contractions: event.target.checked })}
-              />
-              Use conversational contractions
-            </label>
-          </div>
-          <div className="response-learning-settings">
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={responseAdaptation.enabled}
-                onChange={(event) =>
-                  void updatePreferences({
-                    responseAdaptation: {
-                      ...responseAdaptation,
-                      enabled: event.target.checked
-                    }
-                  })
-                }
-              />
-              <span>
-                <strong>Learn my phrasing preferences</strong>
-                <small>
-                  Helpful and “not quite” ratings adjust only local phrase ranking—never facts or
-                  calendar actions.
-                </small>
-              </span>
-            </label>
-            <div>
-              <span>
-                {responseAdaptation.feedbackCount} private rating
-                {responseAdaptation.feedbackCount === 1 ? '' : 's'} ·{' '}
-                {responseAdaptation.entries.length} learned phrase
-                {responseAdaptation.entries.length === 1 ? '' : 's'}
-              </span>
-              <button
-                className="secondary-button"
-                type="button"
-                disabled={
-                  busy ||
-                  (responseAdaptation.feedbackCount === 0 &&
-                    responseAdaptation.entries.length === 0)
-                }
-                onClick={() =>
-                  void updatePreferences({
-                    responseAdaptation: {
-                      ...responseAdaptation,
-                      feedbackCount: 0,
-                      entries: []
-                    }
-                  })
-                }
-              >
-                Reset learning
-              </button>
-            </div>
-          </div>
-          {appInfo ? (
-            <details className="settings-inline-details">
-              <summary>Response model details</summary>
-              <ul className="engine-facts response-model-facts">
-                <li>
-                  <span>Original model</span>
-                  <strong>
-                    {(appInfo.speaker.parameterCount / 1_000_000).toFixed(1)}M parameters
-                  </strong>
-                </li>
-                <li>
-                  <span>Installed size</span>
-                  <strong>{(appInfo.speaker.modelBytes / 1024).toFixed(0)} KiB compressed</strong>
-                </li>
-                <li>
-                  <span>Working memory</span>
-                  <strong>{(appInfo.speaker.workingSetBytes / 1024 / 1024).toFixed(1)} MiB</strong>
-                </li>
-                <li>
-                  <span>Candidate replies</span>
-                  <strong>{appInfo.speaker.candidateCount || 'Fallback only'}</strong>
-                </li>
-                <li>
-                  <span>Training origin</span>
-                  <strong>
-                    {appInfo.speaker.teacherUsed ? 'Teacher-assisted' : 'From scratch'}
-                  </strong>
-                </li>
-                <li>
-                  <span>Network</span>
-                  <strong>Never required</strong>
-                </li>
-              </ul>
-            </details>
-          ) : null}
-          {appInfo?.speaker.error ? (
-            <p className="settings-warning">{appInfo.speaker.error}</p>
-          ) : null}
-        </section>
+            {tab.label}
+          </button>
+        ))}
       </div>
-      <div className="settings-side-stack">
-        <ModelSettings installed={flexModelInstalled && Boolean(flexModel?.enabled)} />
-        <section className="paper-card settings-section companion-settings">
-          <p className="eyebrow">Desktop companion</p>
-          <h2>Keep the day within reach</h2>
-          <p className="muted-copy">
-            Start quietly in a compact local view, or open either companion whenever you need it.
-          </p>
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={snapshot.preferences.launchAtLogin}
-              disabled={
-                busy || (appInfo !== null && !['win32', 'darwin'].includes(appInfo.platform))
-              }
-              onChange={(event) => void updatePreferences({ launchAtLogin: event.target.checked })}
-            />
-            Open Remind Me when I sign in
-          </label>
-          <label className="companion-startup-mode">
-            Startup view
-            <select
-              value={snapshot.preferences.startupWindowMode}
-              disabled={busy}
-              onChange={(event) =>
-                void updatePreferences({
-                  startupWindowMode: event.target.value as AppWindowMode
-                })
-              }
-            >
-              <option value="glance">Tiny glance</option>
-              <option value="widget">Mini calendar</option>
-              <option value="full">Full app</option>
-            </select>
-          </label>
-          <div className="companion-actions">
-            <button
-              className="primary-button"
-              type="button"
-              disabled={windowBusy}
-              onClick={() => void setWindowMode('glance')}
-            >
-              Open tiny glance
-            </button>
-            <button
-              className="secondary-button"
-              type="button"
-              disabled={windowBusy}
-              onClick={() => void setWindowMode('widget')}
-            >
-              Open mini view
-            </button>
-          </div>
-          {appInfo !== null && !['win32', 'darwin'].includes(appInfo.platform) ? (
-            <small className="settings-note">
-              The floating views work here; automatic sign-in launch currently uses Windows or macOS
-              integration.
-            </small>
-          ) : null}
-        </section>
-        <CanvasAssignments snapshot={snapshot} />
-        <OnlineAiConnection />
-        <section className="paper-card settings-section privacy-settings">
-          <p className="eyebrow">Privacy</p>
-          <h2>You choose what connects</h2>
-          <ul>
-            <li>
-              <span>Calendar database</span>
-              <strong>On device</strong>
-            </li>
-            <li>
-              <span>Required account</span>
-              <strong>None</strong>
-            </li>
-            <li>
-              <span>Telemetry</span>
-              <strong>Off</strong>
-            </li>
-            <li>
-              <span>Network dependency</span>
-              <strong>Optional installs / Canvas / OpenAI</strong>
-            </li>
-            <li>
-              <span>Canvas connection</span>
-              <strong>Only when you choose</strong>
-            </li>
-          </ul>
-        </section>
-        <SettingsDisclosure
-          eyebrow="Release health"
-          title={
-            appInfo === null
-              ? 'Verifying this installation…'
-              : appInfo.release.status === 'verified'
-                ? 'Offline package verified'
-                : 'Safe fallbacks are active'
-          }
-          defaultOpen={Boolean(appInfo?.release.error || appInfo?.database.error)}
-        >
-          <p className="muted-copy">
-            Required model hashes and known predictions are checked before local AI is trusted.
-            Calendar rules and CPU execution remain available if a model is damaged.
-          </p>
-          {appInfo ? (
-            <ul className="engine-facts">
-              <li>
-                <span>Artifacts</span>
-                <strong>
-                  {appInfo.release.verifiedArtifactCount} verified ·{' '}
-                  {appInfo.release.requiredArtifactCount} required
-                </strong>
-              </li>
-              <li>
-                <span>Golden probes</span>
-                <strong>
-                  {Object.values(appInfo.release.goldenProbes).filter(Boolean).length}/3 passed
-                </strong>
-              </li>
-              <li>
-                <span>Original models</span>
-                <strong>
-                  {(appInfo.release.customModelBytes / 1024 / 1024).toFixed(1)} MiB installed
-                </strong>
-              </li>
-              <li>
-                <span>Bounded working set</span>
-                <strong>
-                  {(appInfo.release.customWorkingSetBytes / 1024 / 1024).toFixed(1)} MiB
-                </strong>
-              </li>
-              <li>
-                <span>Execution</span>
-                <strong>Portable INT8 CPU</strong>
-              </li>
-              <li>
-                <span>Provider choice</span>
-                <strong>
-                  {appInfo.release.providers.cacheHit ? 'Cached locally' : 'Benchmarked'}
-                </strong>
-              </li>
-              <li>
-                <span>Database</span>
-                <strong>
-                  {appInfo.database.status === 'recovered'
-                    ? 'Recovered safely'
-                    : `Healthy · schema ${appInfo.database.schemaVersion}`}
-                </strong>
-              </li>
-            </ul>
-          ) : null}
-          {appInfo?.release.error ? (
-            <p className="settings-warning">{appInfo.release.error}</p>
-          ) : null}
-          {appInfo?.database.error ? (
-            <p className="settings-warning">{appInfo.database.error}</p>
-          ) : null}
-        </SettingsDisclosure>
-        <section className="paper-card settings-section data-settings">
-          <p className="eyebrow">Your data</p>
-          <h2>Portable, when you choose</h2>
-          <p className="muted-copy">
-            Back up everything as JSON or exchange calendar items as ICS.
-          </p>
-          <div className="data-actions">
-            <button className="secondary-button" type="button" onClick={() => void importData()}>
-              Import JSON / ICS
-            </button>
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={() => void exportData('json')}
-            >
-              Export backup
-            </button>
-            <button
-              className="secondary-button"
-              type="button"
-              onClick={() => void exportData('ics')}
-            >
-              Export ICS
-            </button>
-            <button
-              className="danger-button data-delete-trigger"
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setDeleteArmed((current) => !current)
-                setDeleteConfirmation('')
-              }}
-            >
-              Delete all local data
-            </button>
-          </div>
-          {deleteArmed ? (
-            <div className="delete-data-confirmation" role="group" aria-label="Delete all data">
-              <strong>This cannot be undone.</strong>
-              <p>
-                Events, reminders, conversations, preferences, undo history, and any saved Canvas
-                connection will be securely erased. Export a backup first if you may need it later.
-              </p>
-              <label>
-                Type DELETE to continue
-                <input
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={deleteConfirmation}
-                  onChange={(event) => setDeleteConfirmation(event.target.value)}
-                />
-              </label>
-              <div>
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={() => {
-                    setDeleteArmed(false)
-                    setDeleteConfirmation('')
-                  }}
-                >
-                  Keep my data
-                </button>
-                <button
-                  className="danger-button"
-                  type="button"
-                  disabled={busy || deleteConfirmation !== 'DELETE'}
-                  onClick={() => void confirmDeleteAll()}
-                >
-                  Erase this device
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </section>
-        <SettingsDisclosure
-          eyebrow="Local language planner"
-          title={
-            appInfo === null
-              ? 'Checking RemindCore…'
-              : snapshot.preferences.assistantModels?.remindCore === false
-                ? 'Using calendar rules'
-                : appInfo.planner.available
-                  ? 'Scratch-trained, safely grounded'
-                  : 'Using the rules fallback'
-          }
-          defaultOpen={Boolean(appInfo?.planner.error)}
-        >
-          <p className="muted-copy">
-            RemindCore recognizes paraphrases and copies requested details into a constrained draft.
-            Calendar math, review, confirmation, and database writes stay deterministic.
-          </p>
-          {appInfo ? (
-            <ul className="engine-facts">
-              <li>
-                <span>Original model</span>
-                <strong>
-                  {(appInfo.planner.parameterCount / 1_000_000).toFixed(1)}M parameters
-                </strong>
-              </li>
-              <li>
-                <span>Storage</span>
-                <strong>{(appInfo.planner.modelBytes / 1024 / 1024).toFixed(1)} MiB INT8</strong>
-              </li>
-              <li>
-                <span>Training origin</span>
-                <strong>{appInfo.planner.teacherUsed ? 'Teacher-assisted' : 'From scratch'}</strong>
-              </li>
-              <li>
-                <span>Safety mode</span>
-                <strong>Confidence-gated hybrid</strong>
-              </li>
-              <li>
-                <span>Network</span>
-                <strong>Never required</strong>
-              </li>
-            </ul>
-          ) : null}
-          {appInfo?.planner.error ? (
-            <p className="settings-warning">{appInfo.planner.error}</p>
-          ) : null}
-        </SettingsDisclosure>
-        <section className="paper-card settings-section engine-settings flex-model-settings">
-          <p className="eyebrow">Optional flexible fallback</p>
-          <h2>
-            {flexModel === null
-              ? 'Checking the language pack…'
-              : flexModel.state === 'downloading'
-                ? 'Downloading on this device…'
-                : flexModel.state === 'loading'
-                  ? 'Loading only when needed…'
-                  : flexModel.state === 'ready'
-                    ? 'Ready for broader conversation'
-                    : flexModel.state === 'installed'
-                      ? flexModel.enabled
-                        ? 'Installed and enabled'
-                        : 'Installed, currently off'
-                      : flexModel.state === 'error'
-                        ? flexModelInstalled
-                          ? 'Installed pack can retry safely'
-                          : 'Native models remain active'
-                        : 'Add broader local conversation'}
-          </h2>
-          <p className="muted-copy">
-            RemindCore and RemindSpeak remain the original scratch-trained default stack. The
-            removable Qwen3 1.7B Q4 pack is an optional hardware-aware tier for broader local
-            conversation and unfamiliar phrasing. Calendar actions still pass through the same
-            grounded review, deterministic calendar math, and undo checks.
-          </p>
-          <div className="local-model-lineup" aria-label="Local assistant model roles">
-            <span>
-              <small>Original default</small>
-              <strong>RemindCore + RemindSpeak</strong>
-            </span>
-            <span>
-              <small>Optional broad tier</small>
-              <strong>Qwen3 1.7B Q4</strong>
-            </span>
-          </div>
-          {flexModel ? (
-            <>
-              <details className="settings-inline-details">
-                <summary>Language pack details</summary>
-                <ul className="engine-facts">
-                  <li>
-                    <span>Download</span>
-                    <strong>{(flexModel.downloadBytes / 1_000_000).toFixed(0)} MB once</strong>
-                  </li>
-                  <li>
-                    <span>Model</span>
-                    <strong>{flexModel.displayName}</strong>
-                  </li>
-                  <li>
-                    <span>License</span>
-                    <strong>{flexModel.license}</strong>
-                  </li>
-                  <li>
-                    <span>After install</span>
-                    <strong>Fully offline</strong>
-                  </li>
-                  <li>
-                    <span>Automatic profile</span>
-                    <strong>{flexModel.profile.label.replace('Automatic ', '')}</strong>
-                  </li>
-                  <li>
-                    <span>Runtime</span>
-                    <strong>
-                      {flexBackendLabel(flexModel.profile.backend)}
-                      {' · '}
-                      {(flexModel.profile.contextSize / 1_024).toFixed(0)}K tokens per task
-                    </strong>
-                  </li>
-                  <li>
-                    <span>Prompt cache</span>
-                    <strong>
-                      {flexModel.profile.sequences === 2
-                        ? 'Separate planner + chat prefixes'
-                        : 'Shared low-memory prefix'}
-                    </strong>
-                  </li>
-                  <li>
-                    <span>Memory policy</span>
-                    <strong>
-                      Loads on demand · unloads after{' '}
-                      {flexModel.profile.idleUnloadSeconds >= 120
-                        ? `${Math.round(flexModel.profile.idleUnloadSeconds / 60)} min`
-                        : `${flexModel.profile.idleUnloadSeconds} sec`}
-                    </strong>
-                  </li>
-                  <li>
-                    <span>Packaged backends</span>
-                    <strong>
-                      {flexModel.availableBackends
-                        .map((backend) => backend.toUpperCase())
-                        .join(' · ')}
-                    </strong>
-                  </li>
-                  <li>
-                    <span>Local queue</span>
-                    <strong>
-                      {flexModel.queue.activeWorkload
-                        ? `${flexModel.queue.activeWorkload} active · ${flexModel.queue.queuedJobs} waiting`
-                        : flexModel.queue.queuedJobs
-                          ? `${flexModel.queue.queuedJobs} waiting`
-                          : 'Idle'}
-                    </strong>
-                  </li>
-                  {flexModel.lastRequest ? (
-                    <li>
-                      <span>Last local run</span>
-                      <strong>
-                        {flexModel.lastRequest.workload === 'plan'
-                          ? 'Planner'
-                          : flexModel.lastRequest.workload === 'document-repair'
-                            ? 'Document repair'
-                            : flexModel.lastRequest.workload === 'document-fallback'
-                              ? 'Document fallback'
-                              : 'Conversation'}{' '}
-                        · {(flexModel.lastRequest.elapsedMs / 1_000).toFixed(1)} sec ·{' '}
-                        {flexModel.lastRequest.outputTokens} output tokens ·{' '}
-                        {flexModel.lastRequest.timeToFirstTokenMs === null
-                          ? 'structured output'
-                          : `${(flexModel.lastRequest.timeToFirstTokenMs / 1_000).toFixed(1)} sec first token`}
-                        {' · '}
-                        {flexModel.lastRequest.prefixCacheReused ? 'prefix reused' : 'fresh prefix'}
-                        {' · '}
-                        {flexModel.lastRequest.processRssMiB.toLocaleString()} MiB worker memory
-                      </strong>
-                    </li>
-                  ) : null}
-                </ul>
-                <div className="settings-form-grid flex-runtime-controls">
-                  <label>
-                    Memory behavior
-                    <select
-                      value={flexModel.warmthPolicy}
-                      disabled={flexModelBusy}
-                      onChange={(event) =>
-                        void runFlexModelAction(
-                          () =>
-                            window.remindMe.configureFlexModel({
-                              warmthPolicy: event.target.value as FlexModelWarmthPolicy
-                            }),
-                          'Local model memory behavior updated.'
-                        )
-                      }
-                    >
-                      <option value="memory-saver">Memory saver</option>
-                      <option value="automatic">Automatic</option>
-                      <option value="keep-warm">Keep warm when hardware allows</option>
-                    </select>
-                  </label>
-                  <label>
-                    Acceleration
-                    <select
-                      value={flexModel.accelerationPreference}
-                      disabled={flexModelBusy}
-                      onChange={(event) =>
-                        void runFlexModelAction(
-                          () =>
-                            window.remindMe.configureFlexModel({
-                              accelerationPreference: event.target
-                                .value as FlexModelAccelerationPreference
-                            }),
-                          'Local model acceleration preference updated.'
-                        )
-                      }
-                    >
-                      <option value="auto">Best packaged backend</option>
-                      <option value="cpu">Portable CPU</option>
-                    </select>
-                  </label>
-                </div>
-              </details>
-              {flexModel.state === 'downloading' ? (
-                <div className="flex-model-progress" aria-live="polite">
-                  <div className="voice-progress-track" aria-hidden="true">
-                    <span style={{ width: `${Math.round(flexModel.progress * 100)}%` }} />
-                  </div>
-                  <small>{Math.round(flexModel.progress * 100)}% downloaded and verified</small>
-                </div>
-              ) : null}
-              <div className="flex-model-actions">
-                {flexModel.state === 'not-installed' ||
-                (flexModel.state === 'error' && !flexModelInstalled) ? (
-                  <button
-                    className="primary-button"
-                    type="button"
-                    disabled={flexModelBusy}
-                    onClick={() =>
-                      void runFlexModelAction(
-                        () => window.remindMe.installFlexModel(),
-                        'Language pack installed and ready offline.'
-                      )
+
+      <div
+        className="settings-panel"
+        role="tabpanel"
+        id={`settings-panel-${activeTab}`}
+        aria-labelledby={`settings-tab-${activeTab}`}
+      >
+        {activeTab === 'general' ? (
+          <div className="settings-grid">
+            <section className="paper-card settings-section">
+              <p className="eyebrow">Calendar display</p>
+              <h2>Fit the planner to your day</h2>
+              <div className="settings-form-grid">
+                <label>
+                  Density
+                  <select
+                    value={snapshot.preferences.density}
+                    onChange={(event) =>
+                      void updatePreferences({
+                        density: event.target.value as 'comfortable' | 'compact'
+                      })
                     }
                   >
-                    Install language pack
-                  </button>
-                ) : flexModel.state === 'downloading' ? (
-                  <button
-                    className="secondary-button"
-                    type="button"
-                    onClick={() =>
-                      void runFlexModelAction(
-                        () => window.remindMe.cancelFlexModelInstall(),
-                        'Download cancelled.'
-                      )
+                    <option value="comfortable">Comfortable</option>
+                    <option value="compact">Compact</option>
+                  </select>
+                </label>
+                <label>
+                  Week starts on
+                  <select
+                    value={snapshot.preferences.weekStartsOn}
+                    onChange={(event) =>
+                      void updatePreferences({ weekStartsOn: event.target.value as Weekday })
                     }
                   >
-                    Cancel download
-                  </button>
-                ) : (
-                  <>
-                    <label className="check-label flex-model-enable">
-                      <input
-                        type="checkbox"
-                        checked={flexModel.enabled}
-                        disabled={flexModelBusy || flexModel.state === 'loading'}
-                        onChange={(event) =>
-                          void runFlexModelAction(
-                            () => window.remindMe.setFlexModelEnabled(event.target.checked),
-                            event.target.checked
-                              ? 'Flexible fallback enabled.'
-                              : 'Flexible fallback disabled; rules remain available.'
-                          )
+                    <option value="monday">Monday</option>
+                    <option value="sunday">Sunday</option>
+                    <option value="saturday">Saturday</option>
+                  </select>
+                </label>
+                <label className="full-field">
+                  Timezone
+                  <span className="inline-save-field">
+                    <input
+                      list={timeZoneOptions.length > 0 ? 'settings-timezones' : undefined}
+                      value={timezone}
+                      aria-invalid={!timezoneValid}
+                      onChange={(event) => setTimezone(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          saveTimezone()
                         }
-                      />
-                      Use for broad conversation and requests the compact planner cannot understand
-                    </label>
-                    {flexModel.state === 'error' ? (
-                      <button
-                        className="secondary-button"
-                        type="button"
-                        disabled={flexModelBusy}
-                        onClick={() =>
-                          void runFlexModelAction(
-                            () => window.remindMe.setFlexModelEnabled(true),
-                            'Language pack reset. Your next broad request will retry locally.'
-                          )
-                        }
-                      >
-                        Reset and retry
-                      </button>
-                    ) : null}
+                      }}
+                    />
                     <button
                       className="secondary-button"
                       type="button"
-                      disabled={flexModelBusy || flexModel.state === 'loading'}
-                      onClick={() =>
-                        void runFlexModelAction(
-                          () => window.remindMe.removeFlexModel(),
-                          'Language pack removed; no calendar data was touched.'
-                        )
-                      }
+                      disabled={busy || !timezoneValid || !timezoneDirty}
+                      onClick={saveTimezone}
                     >
-                      Remove language pack
+                      Save
                     </button>
-                  </>
-                )}
+                  </span>
+                  {timeZoneOptions.length > 0 ? (
+                    <datalist id="settings-timezones">
+                      {timeZoneOptions.map((zone) => (
+                        <option key={zone} value={zone} />
+                      ))}
+                    </datalist>
+                  ) : null}
+                  {!timezoneValid ? (
+                    <small className="settings-field-error" role="alert">
+                      Enter a valid IANA timezone, such as America/New_York or UTC.
+                    </small>
+                  ) : null}
+                </label>
+                <label className="check-label full-field">
+                  <input
+                    type="checkbox"
+                    checked={snapshot.preferences.notificationsEnabled}
+                    onChange={(event) =>
+                      void updatePreferences({ notificationsEnabled: event.target.checked })
+                    }
+                  />
+                  Show native reminder notifications
+                </label>
+                <label className="check-label full-field">
+                  <input
+                    type="checkbox"
+                    checked={snapshot.preferences.reduceMotion}
+                    onChange={(event) =>
+                      void updatePreferences({ reduceMotion: event.target.checked })
+                    }
+                  />
+                  Reduce interface motion
+                </label>
               </div>
-            </>
-          ) : null}
-          {flexModelMessage ? (
-            <p className={flexModel?.error ? 'settings-warning' : 'settings-note'}>
-              {flexModelMessage}
-            </p>
-          ) : null}
-        </section>
-        <SettingsDisclosure
-          eyebrow="Offline voice"
-          title={
-            voiceRuntime === null
-              ? 'Checking the local model…'
-              : voiceRuntime.available
-                ? 'Live transcription ready'
-                : 'Model needs attention'
-          }
-          defaultOpen={Boolean(voiceRuntime?.error)}
-        >
-          <p className="muted-copy">
-            A compact English speech model runs in its own process. Interim words appear as you
-            speak, then a cleaned full-context pass produces editable text before the assistant
-            acts. Recordings stay in memory and disappear after transcription.
-          </p>
-          {voiceRuntime ? (
-            <ul className="engine-facts">
-              <li>
-                <span>Model</span>
-                <strong>{(voiceRuntime.modelBytes / 1024 / 1024).toFixed(1)} MiB INT8</strong>
-              </li>
-              <li>
-                <span>Language</span>
-                <strong>{voiceRuntime.locale}</strong>
-              </li>
-              <li>
-                <span>Network</span>
-                <strong>Never required</strong>
-              </li>
-              <li>
-                <span>Memory</span>
-                <strong>
-                  {voiceRuntime.loaded
-                    ? `Warm · unloads after ${voiceRuntime.idleUnloadSeconds}s idle`
-                    : 'Loads on first use'}
-                </strong>
-              </li>
-            </ul>
-          ) : null}
-          {voiceRuntime?.error ? <p className="settings-warning">{voiceRuntime.error}</p> : null}
-          {voiceRuntime?.available ? (
-            <button
-              className="secondary-button warm-model-button"
-              type="button"
-              disabled={voiceWarming || voiceRuntime.loaded}
-              onClick={() => void warmVoice()}
+            </section>
+            <section className="paper-card settings-section companion-settings">
+              <p className="eyebrow">Desktop companion</p>
+              <h2>Keep the day within reach</h2>
+              <p className="muted-copy">
+                Start quietly in a compact local view, or open either companion whenever you need
+                it.
+              </p>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={snapshot.preferences.launchAtLogin}
+                  disabled={busy || loginLaunchUnsupported}
+                  onChange={(event) =>
+                    void updatePreferences({ launchAtLogin: event.target.checked })
+                  }
+                />
+                Open Remind Me when I sign in
+              </label>
+              <label className="companion-startup-mode">
+                Startup view
+                <select
+                  value={snapshot.preferences.startupWindowMode}
+                  disabled={busy || loginLaunchUnsupported}
+                  onChange={(event) =>
+                    void updatePreferences({
+                      startupWindowMode: event.target.value as AppWindowMode
+                    })
+                  }
+                >
+                  <option value="glance">Tiny glance</option>
+                  <option value="widget">Mini calendar</option>
+                  <option value="full">Full app</option>
+                </select>
+              </label>
+              <div className="companion-actions">
+                <button
+                  className="primary-button"
+                  type="button"
+                  disabled={windowBusy}
+                  onClick={() => void setWindowMode('glance')}
+                >
+                  Open tiny glance
+                </button>
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={windowBusy}
+                  onClick={() => void setWindowMode('widget')}
+                >
+                  Open mini view
+                </button>
+              </div>
+              {loginLaunchUnsupported ? (
+                <small className="settings-note">
+                  The floating views work here; automatic sign-in launch currently uses Windows or
+                  macOS integration.
+                </small>
+              ) : null}
+            </section>
+          </div>
+        ) : null}
+
+        {activeTab === 'appearance' ? (
+          <div className="settings-single-column">
+            <section className="paper-card settings-section">
+              <ThemeCustomizer
+                preferences={snapshot.preferences}
+                nativeBackdrop={appInfo?.appearance.nativeBackdrop ?? false}
+                transparentWindow={appInfo?.appearance.transparentWindow ?? false}
+                nativeBackdropLabel={appInfo?.appearance.label ?? 'Checking glass support…'}
+                busy={busy}
+                onSave={updatePreferences}
+              />
+            </section>
+          </div>
+        ) : null}
+
+        {activeTab === 'assistant' ? (
+          <div className="settings-grid">
+            <div className="settings-side-stack settings-primary-stack">
+              <ModelSettings installed={flexModelInstalled && Boolean(flexModel?.enabled)} />
+              <section className="paper-card settings-section engine-settings flex-model-settings">
+                <p className="eyebrow">Optional flexible fallback</p>
+                <h2>
+                  {flexModel === null
+                    ? 'Checking the language pack…'
+                    : flexModel.state === 'downloading'
+                      ? 'Downloading on this device…'
+                      : flexModel.state === 'loading'
+                        ? 'Loading only when needed…'
+                        : flexModel.state === 'ready'
+                          ? 'Ready for broader conversation'
+                          : flexModel.state === 'installed'
+                            ? flexModel.enabled
+                              ? 'Installed and enabled'
+                              : 'Installed, currently off'
+                            : flexModel.state === 'error'
+                              ? flexModelInstalled
+                                ? 'Installed pack can retry safely'
+                                : 'Native models remain active'
+                              : 'Add broader local conversation'}
+                </h2>
+                <p className="muted-copy">
+                  RemindCore and RemindSpeak remain the original scratch-trained default stack. The
+                  removable Qwen3 1.7B Q4 pack is an optional hardware-aware tier for broader local
+                  conversation and unfamiliar phrasing. Calendar actions still pass through the same
+                  grounded review, deterministic calendar math, and undo checks.
+                </p>
+                <div className="local-model-lineup" aria-label="Local assistant model roles">
+                  <span>
+                    <small>Original default</small>
+                    <strong>RemindCore + RemindSpeak</strong>
+                  </span>
+                  <span>
+                    <small>Optional broad tier</small>
+                    <strong>Qwen3 1.7B Q4</strong>
+                  </span>
+                </div>
+                {flexModel ? (
+                  <>
+                    <details className="settings-inline-details">
+                      <summary>Language pack details</summary>
+                      <ul className="engine-facts">
+                        <li>
+                          <span>Download</span>
+                          <strong>
+                            {(flexModel.downloadBytes / 1_000_000).toFixed(0)} MB once
+                          </strong>
+                        </li>
+                        <li>
+                          <span>Model</span>
+                          <strong>{flexModel.displayName}</strong>
+                        </li>
+                        <li>
+                          <span>License</span>
+                          <strong>{flexModel.license}</strong>
+                        </li>
+                        <li>
+                          <span>After install</span>
+                          <strong>Fully offline</strong>
+                        </li>
+                        <li>
+                          <span>Automatic profile</span>
+                          <strong>{flexModel.profile.label.replace('Automatic ', '')}</strong>
+                        </li>
+                        <li>
+                          <span>Runtime</span>
+                          <strong>
+                            {flexBackendLabel(flexModel.profile.backend)}
+                            {' · '}
+                            {(flexModel.profile.contextSize / 1_024).toFixed(0)}K tokens per task
+                          </strong>
+                        </li>
+                        <li>
+                          <span>Prompt cache</span>
+                          <strong>
+                            {flexModel.profile.sequences === 2
+                              ? 'Separate planner + chat prefixes'
+                              : 'Shared low-memory prefix'}
+                          </strong>
+                        </li>
+                        <li>
+                          <span>Memory policy</span>
+                          <strong>
+                            Loads on demand · unloads after{' '}
+                            {flexModel.profile.idleUnloadSeconds >= 120
+                              ? `${Math.round(flexModel.profile.idleUnloadSeconds / 60)} min`
+                              : `${flexModel.profile.idleUnloadSeconds} sec`}
+                          </strong>
+                        </li>
+                        <li>
+                          <span>Packaged backends</span>
+                          <strong>
+                            {flexModel.availableBackends
+                              .map((backend) => backend.toUpperCase())
+                              .join(' · ')}
+                          </strong>
+                        </li>
+                        <li>
+                          <span>Local queue</span>
+                          <strong>
+                            {flexModel.queue.activeWorkload
+                              ? `${flexModel.queue.activeWorkload} active · ${flexModel.queue.queuedJobs} waiting`
+                              : flexModel.queue.queuedJobs
+                                ? `${flexModel.queue.queuedJobs} waiting`
+                                : 'Idle'}
+                          </strong>
+                        </li>
+                        {flexModel.lastRequest ? (
+                          <li>
+                            <span>Last local run</span>
+                            <strong>
+                              {flexModel.lastRequest.workload === 'plan'
+                                ? 'Planner'
+                                : flexModel.lastRequest.workload === 'document-repair'
+                                  ? 'Document repair'
+                                  : flexModel.lastRequest.workload === 'document-fallback'
+                                    ? 'Document fallback'
+                                    : 'Conversation'}{' '}
+                              · {(flexModel.lastRequest.elapsedMs / 1_000).toFixed(1)} sec ·{' '}
+                              {flexModel.lastRequest.outputTokens} output tokens ·{' '}
+                              {flexModel.lastRequest.timeToFirstTokenMs === null
+                                ? 'structured output'
+                                : `${(flexModel.lastRequest.timeToFirstTokenMs / 1_000).toFixed(1)} sec first token`}
+                              {' · '}
+                              {flexModel.lastRequest.prefixCacheReused
+                                ? 'prefix reused'
+                                : 'fresh prefix'}
+                              {' · '}
+                              {flexModel.lastRequest.processRssMiB.toLocaleString()} MiB worker
+                              memory
+                            </strong>
+                          </li>
+                        ) : null}
+                      </ul>
+                      <div className="settings-form-grid flex-runtime-controls">
+                        <label>
+                          Memory behavior
+                          <select
+                            value={flexModel.warmthPolicy}
+                            disabled={flexModelBusy}
+                            onChange={(event) =>
+                              void runFlexModelAction(
+                                () =>
+                                  window.remindMe.configureFlexModel({
+                                    warmthPolicy: event.target.value as FlexModelWarmthPolicy
+                                  }),
+                                'Local model memory behavior updated.'
+                              )
+                            }
+                          >
+                            <option value="memory-saver">Memory saver</option>
+                            <option value="automatic">Automatic</option>
+                            <option value="keep-warm">Keep warm when hardware allows</option>
+                          </select>
+                        </label>
+                        <label>
+                          Acceleration
+                          <select
+                            value={flexModel.accelerationPreference}
+                            disabled={flexModelBusy}
+                            onChange={(event) =>
+                              void runFlexModelAction(
+                                () =>
+                                  window.remindMe.configureFlexModel({
+                                    accelerationPreference: event.target
+                                      .value as FlexModelAccelerationPreference
+                                  }),
+                                'Local model acceleration preference updated.'
+                              )
+                            }
+                          >
+                            <option value="auto">Best packaged backend</option>
+                            <option value="cpu">Portable CPU</option>
+                          </select>
+                        </label>
+                      </div>
+                    </details>
+                    {flexModel.state === 'downloading' ? (
+                      <div className="flex-model-progress" aria-live="polite">
+                        <div className="voice-progress-track" aria-hidden="true">
+                          <span style={{ width: `${Math.round(flexModel.progress * 100)}%` }} />
+                        </div>
+                        <small>
+                          {Math.round(flexModel.progress * 100)}% downloaded and verified
+                        </small>
+                      </div>
+                    ) : null}
+                    <div className="flex-model-actions">
+                      {flexModel.state === 'not-installed' ||
+                      (flexModel.state === 'error' && !flexModelInstalled) ? (
+                        <button
+                          className="primary-button"
+                          type="button"
+                          disabled={flexModelBusy}
+                          onClick={() =>
+                            void runFlexModelAction(
+                              () => window.remindMe.installFlexModel(),
+                              'Language pack installed and ready offline.'
+                            )
+                          }
+                        >
+                          Install language pack
+                        </button>
+                      ) : flexModel.state === 'downloading' ? (
+                        <button
+                          className="secondary-button"
+                          type="button"
+                          onClick={() =>
+                            void runFlexModelAction(
+                              () => window.remindMe.cancelFlexModelInstall(),
+                              'Download cancelled.'
+                            )
+                          }
+                        >
+                          Cancel download
+                        </button>
+                      ) : (
+                        <>
+                          <label className="check-label flex-model-enable">
+                            <input
+                              type="checkbox"
+                              checked={flexModel.enabled}
+                              disabled={flexModelBusy || flexModel.state === 'loading'}
+                              onChange={(event) =>
+                                void runFlexModelAction(
+                                  () => window.remindMe.setFlexModelEnabled(event.target.checked),
+                                  event.target.checked
+                                    ? 'Flexible fallback enabled.'
+                                    : 'Flexible fallback disabled; rules remain available.'
+                                )
+                              }
+                            />
+                            Use for broad conversation and requests the compact planner cannot
+                            understand
+                          </label>
+                          {flexModel.state === 'error' ? (
+                            <button
+                              className="secondary-button"
+                              type="button"
+                              disabled={flexModelBusy}
+                              onClick={() =>
+                                void runFlexModelAction(
+                                  () => window.remindMe.setFlexModelEnabled(true),
+                                  'Language pack reset. Your next broad request will retry locally.'
+                                )
+                              }
+                            >
+                              Reset and retry
+                            </button>
+                          ) : null}
+                          <button
+                            className="secondary-button"
+                            type="button"
+                            disabled={flexModelBusy || flexModel.state === 'loading'}
+                            onClick={() =>
+                              void runFlexModelAction(
+                                () => window.remindMe.removeFlexModel(),
+                                'Language pack removed; no calendar data was touched.'
+                              )
+                            }
+                          >
+                            Remove language pack
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </>
+                ) : null}
+                {flexModelMessage ? (
+                  <p className={flexModel?.error ? 'settings-warning' : 'settings-note'}>
+                    {flexModelMessage}
+                  </p>
+                ) : null}
+              </section>
+            </div>
+            <div className="settings-side-stack">
+              <section className="paper-card settings-section assistant-style-settings">
+                <p className="eyebrow">Voice &amp; tone</p>
+                <h2>Make the replies sound like you</h2>
+                <p className="muted-copy">
+                  RemindSpeak chooses and combines local phrasing around protected calendar facts.
+                  These controls shape its voice without changing calendar facts.
+                </p>
+                <div
+                  className="response-style-presets"
+                  role="radiogroup"
+                  aria-label="Reply style preset"
+                >
+                  {responseStylePresets.map((preset) => (
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={activeResponsePreset === preset.id}
+                      data-active={activeResponsePreset === preset.id}
+                      key={preset.id}
+                      onClick={() => saveResponseStyleImmediately(preset.style)}
+                    >
+                      <strong>{preset.name}</strong>
+                      <small>{preset.description}</small>
+                    </button>
+                  ))}
+                </div>
+                <div className="voice-inline-toggle">
+                  <RemindSpeakToggle />
+                </div>
+                <details className="settings-inline-details">
+                  <summary>Advanced assistant settings</summary>
+                  <div className="response-style-controls">
+                    {responseStyleDials.map((dial) => (
+                      <label key={dial.key}>
+                        <span>
+                          <strong>{dial.label}</strong>
+                          <output>{Math.round(draftResponseStyle[dial.key] * 100)}%</output>
+                        </span>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.05"
+                          value={draftResponseStyle[dial.key]}
+                          aria-label={dial.label}
+                          onChange={(event) =>
+                            queueResponseStyleSave({
+                              [dial.key]: event.currentTarget.valueAsNumber
+                            })
+                          }
+                        />
+                        <span className="range-labels" aria-hidden="true">
+                          <small>{dial.low}</small>
+                          <small>{dial.high}</small>
+                        </span>
+                      </label>
+                    ))}
+                    <label className="check-label response-contractions">
+                      <input
+                        type="checkbox"
+                        checked={draftResponseStyle.contractions}
+                        onChange={(event) =>
+                          saveResponseStyleImmediately({
+                            ...draftResponseStyle,
+                            contractions: event.target.checked
+                          })
+                        }
+                      />
+                      Use conversational contractions
+                    </label>
+                  </div>
+                  <div className="response-learning-settings">
+                    <label className="check-label">
+                      <input
+                        type="checkbox"
+                        checked={responseAdaptation.enabled}
+                        onChange={(event) =>
+                          void updatePreferences({
+                            responseAdaptation: {
+                              ...responseAdaptation,
+                              enabled: event.target.checked
+                            }
+                          })
+                        }
+                      />
+                      <span>
+                        <strong>Learn my phrasing preferences</strong>
+                        <small>
+                          Helpful and “not quite” ratings adjust only local phrase ranking—never
+                          facts or calendar actions.
+                        </small>
+                      </span>
+                    </label>
+                    <div>
+                      <span>
+                        {responseAdaptation.feedbackCount} private rating
+                        {responseAdaptation.feedbackCount === 1 ? '' : 's'} ·{' '}
+                        {responseAdaptation.entries.length} learned phrase
+                        {responseAdaptation.entries.length === 1 ? '' : 's'}
+                      </span>
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        disabled={
+                          busy ||
+                          (responseAdaptation.feedbackCount === 0 &&
+                            responseAdaptation.entries.length === 0)
+                        }
+                        onClick={() =>
+                          void updatePreferences({
+                            responseAdaptation: {
+                              ...responseAdaptation,
+                              feedbackCount: 0,
+                              entries: []
+                            }
+                          })
+                        }
+                      >
+                        Reset learning
+                      </button>
+                    </div>
+                  </div>
+                  <div className="advanced-model-controls">
+                    <RemindCoreControls />
+                  </div>
+                </details>
+              </section>
+              <section className="paper-card settings-section personal-assistant-settings">
+                <div className="settings-heading-with-count">
+                  <span>
+                    <p className="eyebrow">Personal assistant</p>
+                    <h2>A little context, kept local</h2>
+                  </span>
+                  <span className="count-chip">{assistantProfile.memories.length}/20 memories</span>
+                </div>
+                <p className="muted-copy">
+                  Choose what Remind Me may use to personalize replies. This profile stays on this
+                  device and is not erased when you clear a conversation.
+                </p>
+                <form
+                  className="assistant-profile-form"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void saveAssistantProfile()
+                  }}
+                >
+                  <div className="assistant-profile-fields">
+                    <label>
+                      What should I call you?
+                      <input
+                        autoComplete="name"
+                        maxLength={80}
+                        placeholder="Your preferred name"
+                        value={preferredName}
+                        onChange={(event) => setPreferredName(event.target.value)}
+                      />
+                    </label>
+                    <label>
+                      Custom assistant guidance
+                      <textarea
+                        maxLength={2000}
+                        placeholder="For example: keep answers direct and call study blocks focus time."
+                        rows={3}
+                        value={customInstructions}
+                        onChange={(event) => setCustomInstructions(event.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <div className="assistant-profile-actions">
+                    <label className="check-label assistant-memory-toggle">
+                      <input
+                        type="checkbox"
+                        checked={assistantProfile.memoryEnabled}
+                        disabled={busy}
+                        onChange={(event) =>
+                          void updatePreferences({
+                            assistantProfile: {
+                              ...assistantProfile,
+                              memoryEnabled: event.target.checked
+                            }
+                          })
+                        }
+                      />
+                      <span>
+                        <strong>Use approved memory</strong>
+                        <small>Off keeps saved notes, but stops using or adding them.</small>
+                      </span>
+                    </label>
+                    <button
+                      className="primary-button"
+                      type="submit"
+                      disabled={busy || !assistantProfileDirty}
+                    >
+                      Save profile
+                    </button>
+                  </div>
+                </form>
+                <div className="approved-memory-panel">
+                  <div className="approved-memory-heading">
+                    <strong>Approved memories</strong>
+                    <small>Say “remember…” in chat to add one.</small>
+                  </div>
+                  {assistantProfile.memories.length ? (
+                    <ul className="approved-memory-list">
+                      {assistantProfile.memories.map((memory, index) => (
+                        <li key={`${memory}-${index}`}>
+                          <span>{memory}</span>
+                          <button
+                            className="approved-memory-remove"
+                            type="button"
+                            disabled={busy}
+                            aria-label={`Forget: ${memory}`}
+                            title="Forget this memory"
+                            onClick={() => void removeAssistantMemory(index)}
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="approved-memory-empty">Nothing has been saved here yet.</p>
+                  )}
+                </div>
+              </section>
+            </div>
+          </div>
+        ) : null}
+
+        {activeTab === 'connections' ? (
+          <div className="settings-grid">
+            <CanvasAssignments snapshot={snapshot} />
+            <OnlineAiConnection />
+          </div>
+        ) : null}
+
+        {activeTab === 'data' ? (
+          <div className="settings-data-stack">
+            <div className="settings-grid">
+              <section className="paper-card settings-section data-settings">
+                <p className="eyebrow">Your data</p>
+                <h2>Portable, when you choose</h2>
+                <p className="muted-copy">
+                  Back up everything as JSON or exchange calendar items as ICS.
+                </p>
+                <div className="data-actions">
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => void importData()}
+                  >
+                    Import JSON / ICS
+                  </button>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => void exportData('json')}
+                  >
+                    Export backup
+                  </button>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => void exportData('ics')}
+                  >
+                    Export ICS
+                  </button>
+                  <button
+                    className="danger-button data-delete-trigger"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setDeleteArmed((current) => !current)
+                      setDeleteConfirmation('')
+                    }}
+                  >
+                    Delete all local data
+                  </button>
+                </div>
+                {deleteArmed ? (
+                  <div
+                    className="delete-data-confirmation"
+                    role="group"
+                    aria-label="Delete all data"
+                  >
+                    <strong>This cannot be undone.</strong>
+                    <p>
+                      Events, reminders, conversations, preferences, undo history, and any saved
+                      Canvas connection will be securely erased. Export a backup first if you may
+                      need it later.
+                    </p>
+                    <label>
+                      Type DELETE to continue
+                      <input
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={deleteConfirmation}
+                        onChange={(event) => setDeleteConfirmation(event.target.value)}
+                      />
+                    </label>
+                    <div>
+                      <button
+                        className="secondary-button"
+                        type="button"
+                        onClick={() => {
+                          setDeleteArmed(false)
+                          setDeleteConfirmation('')
+                        }}
+                      >
+                        Keep my data
+                      </button>
+                      <button
+                        className="danger-button"
+                        type="button"
+                        disabled={busy || deleteConfirmation !== 'DELETE'}
+                        onClick={() => void confirmDeleteAll()}
+                      >
+                        Erase this device
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+              <section className="paper-card settings-section privacy-settings">
+                <p className="eyebrow">Privacy</p>
+                <h2>You choose what connects</h2>
+                <ul>
+                  <li>
+                    <span>Calendar database</span>
+                    <strong>On device</strong>
+                  </li>
+                  <li>
+                    <span>Required account</span>
+                    <strong>None</strong>
+                  </li>
+                  <li>
+                    <span>Telemetry</span>
+                    <strong>Off</strong>
+                  </li>
+                  <li>
+                    <span>Network dependency</span>
+                    <strong>Optional installs / Canvas / OpenAI</strong>
+                  </li>
+                  <li>
+                    <span>Canvas connection</span>
+                    <strong>Only when you choose</strong>
+                  </li>
+                </ul>
+              </section>
+            </div>
+            <SettingsDisclosure
+              eyebrow="Diagnostics & models"
+              title={diagnosticsTitle}
+              defaultOpen={diagnosticsHasError}
+              className="settings-diagnostics"
             >
-              {voiceRuntime.loaded
-                ? 'Model is warm'
-                : voiceWarming
-                  ? 'Warming locally…'
-                  : 'Warm model now'}
-            </button>
-          ) : null}
-        </SettingsDisclosure>
-        <SettingsDisclosure
-          eyebrow="Local document intelligence"
-          title={
-            appInfo === null
-              ? 'Checking PlanScan…'
-              : appInfo.planScan.available
-                ? 'Layout-aware and evidence grounded'
-                : 'Using the rules fallback'
-          }
-          defaultOpen={Boolean(appInfo?.planScan.error)}
-        >
-          <p className="muted-copy">
-            PDF text is read first. Scans use bundled OCR, then the original PlanScan model links
-            titles, dates, times, and places from their page positions. Every value still points to
-            its source and stays editable until you confirm it.
-          </p>
-          <ul className="engine-facts">
-            {appInfo ? (
-              <>
-                <li>
-                  <span>Original model</span>
-                  <strong>{(appInfo.planScan.parameterCount / 1_000_000).toFixed(2)}M INT8</strong>
-                </li>
-                <li>
-                  <span>Installed size</span>
-                  <strong>{(appInfo.planScan.modelBytes / 1024).toFixed(0)} KiB</strong>
-                </li>
-                <li>
-                  <span>Working memory</span>
-                  <strong>{(appInfo.planScan.workingSetBytes / 1024 / 1024).toFixed(1)} MiB</strong>
-                </li>
-                <li>
-                  <span>Training origin</span>
-                  <strong>
-                    {appInfo.planScan.teacherUsed ? 'Teacher-assisted' : 'From scratch'}
-                  </strong>
-                </li>
-              </>
-            ) : null}
-            <li>
-              <span>Formats</span>
-              <strong>PDF · PNG · JPEG · WebP</strong>
-            </li>
-            <li>
-              <span>Runtime</span>
-              <strong>≈19 MiB bundled</strong>
-            </li>
-            <li>
-              <span>Network</span>
-              <strong>Never required</strong>
-            </li>
-            <li>
-              <span>Source retention</span>
-              <strong>Temporary memory</strong>
-            </li>
-          </ul>
-          {appInfo?.planScan.error ? (
-            <p className="settings-warning">{appInfo.planScan.error}</p>
-          ) : null}
-        </SettingsDisclosure>
+              <div className="diagnostics-grid">
+                <div className="diagnostics-group">
+                  <h3>Release health</h3>
+                  <p className="muted-copy">
+                    Required model hashes and known predictions are checked before local AI is
+                    trusted. Calendar rules and CPU execution remain available if a model is
+                    damaged.
+                  </p>
+                  {appInfo ? (
+                    <ul className="engine-facts">
+                      <li>
+                        <span>Artifacts</span>
+                        <strong>
+                          {appInfo.release.verifiedArtifactCount} verified ·{' '}
+                          {appInfo.release.requiredArtifactCount} required
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Golden probes</span>
+                        <strong>
+                          {Object.values(appInfo.release.goldenProbes).filter(Boolean).length}/3
+                          passed
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Original models</span>
+                        <strong>
+                          {(appInfo.release.customModelBytes / 1024 / 1024).toFixed(1)} MiB
+                          installed
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Bounded working set</span>
+                        <strong>
+                          {(appInfo.release.customWorkingSetBytes / 1024 / 1024).toFixed(1)} MiB
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Execution</span>
+                        <strong>Portable INT8 CPU</strong>
+                      </li>
+                      <li>
+                        <span>Provider choice</span>
+                        <strong>
+                          {appInfo.release.providers.cacheHit ? 'Cached locally' : 'Benchmarked'}
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Database</span>
+                        <strong>
+                          {appInfo.database.status === 'recovered'
+                            ? 'Recovered safely'
+                            : `Healthy · schema ${appInfo.database.schemaVersion}`}
+                        </strong>
+                      </li>
+                    </ul>
+                  ) : (
+                    <p className="muted-copy">Verifying this installation…</p>
+                  )}
+                  {appInfo?.release.error ? (
+                    <p className="settings-warning">{appInfo.release.error}</p>
+                  ) : null}
+                  {appInfo?.database.error ? (
+                    <p className="settings-warning">{appInfo.database.error}</p>
+                  ) : null}
+                </div>
+
+                <div className="diagnostics-group">
+                  <h3>RemindCore</h3>
+                  <p className="muted-copy">
+                    {appInfo === null
+                      ? 'Checking RemindCore…'
+                      : snapshot.preferences.assistantModels?.remindCore === false
+                        ? 'Currently off; calendar rules handle routing.'
+                        : appInfo.planner.available
+                          ? 'Scratch-trained, safely grounded.'
+                          : 'Using the rules fallback.'}
+                  </p>
+                  {appInfo ? (
+                    <ul className="engine-facts">
+                      <li>
+                        <span>Original model</span>
+                        <strong>
+                          {(appInfo.planner.parameterCount / 1_000_000).toFixed(1)}M parameters
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Storage</span>
+                        <strong>
+                          {(appInfo.planner.modelBytes / 1024 / 1024).toFixed(1)} MiB INT8
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Training origin</span>
+                        <strong>
+                          {appInfo.planner.teacherUsed ? 'Teacher-assisted' : 'From scratch'}
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Safety mode</span>
+                        <strong>Confidence-gated hybrid</strong>
+                      </li>
+                      <li>
+                        <span>Network</span>
+                        <strong>Never required</strong>
+                      </li>
+                    </ul>
+                  ) : null}
+                  {appInfo?.planner.error ? (
+                    <p className="settings-warning">{appInfo.planner.error}</p>
+                  ) : null}
+                </div>
+
+                <div className="diagnostics-group">
+                  <h3>RemindSpeak</h3>
+                  <p className="muted-copy">
+                    {appInfo === null
+                      ? 'Checking RemindSpeak…'
+                      : snapshot.preferences.assistantModels?.remindSpeak === false
+                        ? 'Currently off; using standard phrasing.'
+                        : 'Combines local phrasing around protected calendar facts.'}
+                  </p>
+                  {appInfo ? (
+                    <ul className="engine-facts">
+                      <li>
+                        <span>Original model</span>
+                        <strong>
+                          {(appInfo.speaker.parameterCount / 1_000_000).toFixed(1)}M parameters
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Installed size</span>
+                        <strong>
+                          {(appInfo.speaker.modelBytes / 1024).toFixed(0)} KiB compressed
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Working memory</span>
+                        <strong>
+                          {(appInfo.speaker.workingSetBytes / 1024 / 1024).toFixed(1)} MiB
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Candidate replies</span>
+                        <strong>{appInfo.speaker.candidateCount || 'Fallback only'}</strong>
+                      </li>
+                      <li>
+                        <span>Training origin</span>
+                        <strong>
+                          {appInfo.speaker.teacherUsed ? 'Teacher-assisted' : 'From scratch'}
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Network</span>
+                        <strong>Never required</strong>
+                      </li>
+                    </ul>
+                  ) : null}
+                  {appInfo?.speaker.error ? (
+                    <p className="settings-warning">{appInfo.speaker.error}</p>
+                  ) : null}
+                </div>
+
+                <div className="diagnostics-group">
+                  <h3>Offline voice</h3>
+                  <p className="muted-copy">
+                    {voiceRuntime === null
+                      ? 'Checking the local model…'
+                      : voiceRuntime.available
+                        ? 'Live transcription ready.'
+                        : 'Model needs attention.'}{' '}
+                    Recordings stay in memory and disappear after transcription.
+                  </p>
+                  {voiceRuntime ? (
+                    <ul className="engine-facts">
+                      <li>
+                        <span>Model</span>
+                        <strong>
+                          {(voiceRuntime.modelBytes / 1024 / 1024).toFixed(1)} MiB INT8
+                        </strong>
+                      </li>
+                      <li>
+                        <span>Language</span>
+                        <strong>{voiceRuntime.locale}</strong>
+                      </li>
+                      <li>
+                        <span>Network</span>
+                        <strong>Never required</strong>
+                      </li>
+                      <li>
+                        <span>Memory</span>
+                        <strong>
+                          {voiceRuntime.loaded
+                            ? `Warm · unloads after ${voiceRuntime.idleUnloadSeconds}s idle`
+                            : 'Loads on first use'}
+                        </strong>
+                      </li>
+                    </ul>
+                  ) : null}
+                  {voiceRuntime?.error ? (
+                    <p className="settings-warning">{voiceRuntime.error}</p>
+                  ) : null}
+                  {voiceRuntime?.available ? (
+                    <button
+                      className="secondary-button warm-model-button"
+                      type="button"
+                      disabled={voiceWarming || voiceRuntime.loaded}
+                      onClick={() => void warmVoice()}
+                    >
+                      {voiceRuntime.loaded
+                        ? 'Model is warm'
+                        : voiceWarming
+                          ? 'Warming locally…'
+                          : 'Warm model now'}
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="diagnostics-group">
+                  <h3>PlanScan</h3>
+                  <p className="muted-copy">
+                    {appInfo === null
+                      ? 'Checking PlanScan…'
+                      : appInfo.planScan.available
+                        ? 'Layout-aware and evidence grounded.'
+                        : 'Using the rules fallback.'}
+                  </p>
+                  <ul className="engine-facts">
+                    {appInfo ? (
+                      <>
+                        <li>
+                          <span>Original model</span>
+                          <strong>
+                            {(appInfo.planScan.parameterCount / 1_000_000).toFixed(2)}M INT8
+                          </strong>
+                        </li>
+                        <li>
+                          <span>Installed size</span>
+                          <strong>{(appInfo.planScan.modelBytes / 1024).toFixed(0)} KiB</strong>
+                        </li>
+                        <li>
+                          <span>Working memory</span>
+                          <strong>
+                            {(appInfo.planScan.workingSetBytes / 1024 / 1024).toFixed(1)} MiB
+                          </strong>
+                        </li>
+                        <li>
+                          <span>Training origin</span>
+                          <strong>
+                            {appInfo.planScan.teacherUsed ? 'Teacher-assisted' : 'From scratch'}
+                          </strong>
+                        </li>
+                      </>
+                    ) : null}
+                    <li>
+                      <span>Formats</span>
+                      <strong>PDF · PNG · JPEG · WebP</strong>
+                    </li>
+                    <li>
+                      <span>Runtime</span>
+                      <strong>≈19 MiB bundled</strong>
+                    </li>
+                    <li>
+                      <span>Network</span>
+                      <strong>Never required</strong>
+                    </li>
+                    <li>
+                      <span>Source retention</span>
+                      <strong>Temporary memory</strong>
+                    </li>
+                  </ul>
+                  {appInfo?.planScan.error ? (
+                    <p className="settings-warning">{appInfo.planScan.error}</p>
+                  ) : null}
+                </div>
+              </div>
+            </SettingsDisclosure>
+          </div>
+        ) : null}
       </div>
     </div>
   )
@@ -2271,8 +2533,6 @@ function CurrentView({
 
 export function App(): ReactNode {
   const route = useUiStore((state) => state.route)
-  const theme = useUiStore((state) => state.theme)
-  const setTheme = useUiStore((state) => state.setTheme)
   const setRoute = useUiStore((state) => state.setRoute)
   const assistantOpen = useUiStore((state) => state.assistantOpen)
   const assistantWide = useUiStore((state) => state.assistantWide)
@@ -2313,8 +2573,6 @@ export function App(): ReactNode {
   }, [windowState?.mode])
   useEffect(() => {
     const preferences = snapshot?.preferences
-    if (preferences && isThemeId(preferences.themeId) && preferences.themeId !== theme)
-      setTheme(preferences.themeId)
     document.documentElement.dataset.density = preferences?.density ?? 'comfortable'
     document.documentElement.dataset.reduceMotion = String(preferences?.reduceMotion ?? false)
     document.documentElement.dataset.windowControlsOverlay = String(
@@ -2325,8 +2583,8 @@ export function App(): ReactNode {
         appearanceFromPreferences(preferences),
         appInfo?.appearance.transparentWindow ?? false
       )
-    else document.documentElement.dataset.theme = theme
-  }, [appInfo?.appearance, setTheme, snapshot?.preferences, theme])
+    else document.documentElement.dataset.theme = 'morning-lo-fi'
+  }, [appInfo?.appearance, snapshot?.preferences])
   useEffect(() => {
     if (assistantOpen) {
       setAssistantMounted(true)

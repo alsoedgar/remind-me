@@ -801,7 +801,19 @@ function scheduleSmokeResult(window: BrowserWindow): void {
           }
           if (captureView === 'settings-glass') {
             await window.webContents.executeJavaScript(`
-              document.querySelector('[data-surface-preview="liquid"]')?.click()
+              (async () => {
+                const pause = (duration = 200) => new Promise((resolve) => setTimeout(resolve, duration))
+                const tab = [...document.querySelectorAll('.settings-tabs button')]
+                  .find((candidate) => candidate.textContent?.includes('Appearance'))
+                tab?.click()
+                await pause()
+                const disclosure = document.querySelector('.theme-customizer-disclosure')
+                if (disclosure && !disclosure.hasAttribute('open')) {
+                  disclosure.querySelector('summary')?.click()
+                  await pause()
+                }
+                document.querySelector('[data-surface-preview="liquid"]')?.click()
+              })()
             `)
             await new Promise((resolveReady) => setTimeout(resolveReady, 350))
           }
