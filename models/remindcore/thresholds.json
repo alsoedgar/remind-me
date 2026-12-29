@@ -67,7 +67,7 @@
     ]
   },
   "assistantRouting": {
-    "routingAssistanceConfidence": 0.85,
+    "routingAssistanceConfidence": 0.99117,
     "safeAdvisoryRoutes": [
       "calendar"
     ],
