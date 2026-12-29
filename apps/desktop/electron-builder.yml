@@ -63,6 +63,7 @@ linux:
   icon: icon.png
   executableName: remind-me
   category: Office
+  maintainer: Remind Me contributors <noreply@github.com>
   target:
     - AppImage
     - deb

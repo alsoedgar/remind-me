@@ -4,6 +4,7 @@
   "private": true,
   "description": "Remind Me desktop application",
   "author": "Remind Me contributors",
+  "homepage": "https://github.com/alsoedgar/remind-me",
   "type": "module",
   "main": "./out/main/index.js",
   "scripts": {

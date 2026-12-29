@@ -188,10 +188,34 @@ jobs:
         with:
           pattern: 'release-*'
           path: release-assets
-      - name: Create immutable GitHub release
+      - name: Create GitHub release and upload installers
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
+          UNSIGNED_BUILD: ${{ inputs.unsigned }}
         run: |
-          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --generate-notes
-          gh release upload "$RELEASE_TAG" release-assets/*/* --clobber
+          VERSION="${RELEASE_TAG#v}"
+          mkdir -p upload-assets
+          for file in release-assets/*/*; do
+            name="$(basename "$file")"
+            case "$name" in
+              "Remind Me-${VERSION}-win-x64.exe")
+                cp "$file" "upload-assets/Remind-Me-Setup-${VERSION}-Windows-x64.exe"
+                ;;
+              "Remind Me-${VERSION}-win-x64.exe.blockmap")
+                cp "$file" "upload-assets/Remind-Me-Setup-${VERSION}-Windows-x64.exe.blockmap"
+                ;;
+              *)
+                cp "$file" "upload-assets/$name"
+                ;;
+            esac
+          done
+          TITLE="Remind Me ${VERSION}"
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            if [ "$UNSIGNED_BUILD" = "true" ]; then
+              gh release create "$RELEASE_TAG" --title "$TITLE" --notes "Unsigned community installers built from tag ${RELEASE_TAG}. Windows SmartScreen may ask for confirmation; local calendar data and downloaded language packs are preserved during upgrades."
+            else
+              gh release create "$RELEASE_TAG" --title "$TITLE" --generate-notes
+            fi
+          fi
+          gh release upload "$RELEASE_TAG" upload-assets/* --clobber
