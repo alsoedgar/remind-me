@@ -19,6 +19,9 @@ import {
   availabilityRequestSchema,
   availabilityResultSchema,
   calendarBatchApplyRequestSchema,
+  calendarCleanupPreviewRequestSchema,
+  calendarCleanupPreviewResultSchema,
+  calendarDeleteEntitiesRequestSchema,
   calendarMutationResultSchema,
   calendarSnapshotRequestSchema,
   calendarSnapshotSchema,
@@ -29,6 +32,7 @@ import {
   dataImportRequestSchema,
   dataImportResultSchema,
   entityIdRequestSchema,
+  eventDeleteOccurrenceRequestSchema,
   eventFormSchema,
   reminderFormSchema
 } from './calendar-api'
@@ -101,8 +105,11 @@ export const ipcChannels = {
   calendarGetSnapshot: 'calendar:get-snapshot',
   calendarCheckAvailability: 'calendar:check-availability',
   calendarApplyBatch: 'calendar:apply-batch',
+  calendarPreviewCleanup: 'calendar:preview-cleanup',
+  calendarDeleteEntities: 'calendar:delete-entities',
   eventSave: 'event:save',
   eventDelete: 'event:delete',
+  eventDeleteOccurrence: 'event:delete-occurrence',
   reminderSave: 'reminder:save',
   reminderComplete: 'reminder:complete',
   reminderDelete: 'reminder:delete',
@@ -366,6 +373,14 @@ export const ipcContracts = {
     request: calendarBatchApplyRequestSchema,
     response: calendarMutationResultSchema
   },
+  [ipcChannels.calendarPreviewCleanup]: {
+    request: calendarCleanupPreviewRequestSchema,
+    response: calendarCleanupPreviewResultSchema
+  },
+  [ipcChannels.calendarDeleteEntities]: {
+    request: calendarDeleteEntitiesRequestSchema,
+    response: calendarMutationResultSchema
+  },
   [ipcChannels.eventSave]: {
     request: z.object({ form: eventFormSchema, range: calendarSnapshotRequestSchema }).strict(),
     response: calendarMutationResultSchema
@@ -374,6 +389,10 @@ export const ipcContracts = {
     request: z
       .object({ target: entityIdRequestSchema, range: calendarSnapshotRequestSchema })
       .strict(),
+    response: calendarMutationResultSchema
+  },
+  [ipcChannels.eventDeleteOccurrence]: {
+    request: eventDeleteOccurrenceRequestSchema,
     response: calendarMutationResultSchema
   },
   [ipcChannels.reminderSave]: {
@@ -569,12 +588,26 @@ export interface RemindMeBridge {
     summary: string,
     range: z.infer<typeof calendarSnapshotRequestSchema>
   ) => Promise<z.infer<typeof calendarMutationResultSchema>>
+  previewCleanup: (
+    input: z.infer<typeof calendarCleanupPreviewRequestSchema>
+  ) => Promise<z.infer<typeof calendarCleanupPreviewResultSchema>>
+  deleteEntities: (
+    eventIds: string[],
+    reminderIds: string[],
+    range: z.infer<typeof calendarSnapshotRequestSchema>,
+    summary?: string
+  ) => Promise<z.infer<typeof calendarMutationResultSchema>>
   saveEvent: (
     form: z.infer<typeof eventFormSchema>,
     range: z.infer<typeof calendarSnapshotRequestSchema>
   ) => Promise<z.infer<typeof calendarMutationResultSchema>>
   deleteEvent: (
     id: string,
+    range: z.infer<typeof calendarSnapshotRequestSchema>
+  ) => Promise<z.infer<typeof calendarMutationResultSchema>>
+  deleteEventOccurrence: (
+    eventId: string,
+    occurrenceStartUtc: string,
     range: z.infer<typeof calendarSnapshotRequestSchema>
   ) => Promise<z.infer<typeof calendarMutationResultSchema>>
   saveReminder: (

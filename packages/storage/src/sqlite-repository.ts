@@ -1296,10 +1296,27 @@ export class SqliteCalendarRepository {
     const before = JSON.parse(action.beforeStateJson) as UndoState
     const eventDelta = after.events.length - before.events.length
     const reminderDelta = after.reminders.length - before.reminders.length
-    if (eventDelta > 0) return 'created an event'
-    if (eventDelta < 0) return 'deleted an event'
-    if (reminderDelta > 0) return 'created a reminder'
-    if (reminderDelta < 0) return 'deleted a reminder'
+    const describe = (verb: string, events: number, reminders: number): string => {
+      if (events > 0 && reminders > 0) {
+        return `${verb} ${events} event${events === 1 ? '' : 's'} and ${reminders} reminder${reminders === 1 ? '' : 's'}`
+      }
+      if (events > 0) return `${verb} ${events === 1 ? 'an event' : `${events} events`}`
+      return `${verb} ${reminders === 1 ? 'a reminder' : `${reminders} reminders`}`
+    }
+    if ((eventDelta > 0 || reminderDelta > 0) && eventDelta >= 0 && reminderDelta >= 0) {
+      return describe('created', eventDelta, reminderDelta)
+    }
+    if ((eventDelta < 0 || reminderDelta < 0) && eventDelta <= 0 && reminderDelta <= 0) {
+      return describe('deleted', Math.abs(eventDelta), Math.abs(reminderDelta))
+    }
+    const beforeExceptionIds = new Set(before.recurrenceExceptions.map((item) => item.id))
+    if (
+      after.recurrenceExceptions.some(
+        (item) => !beforeExceptionIds.has(item.id) && item.kind === 'cancelled'
+      )
+    ) {
+      return 'removed a date from a repeating event'
+    }
     return action.operation.replace('.', ' ')
   }
 }

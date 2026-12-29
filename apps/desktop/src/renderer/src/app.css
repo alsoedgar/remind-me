@@ -1181,6 +1181,16 @@ h3,
   font-weight: 900;
 }
 
+.proposal-batch-wrap {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.proposal-batch-toggle {
+  justify-self: start;
+  font-size: var(--font-size-xs);
+}
+
 .proposal-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2483,8 +2493,25 @@ button.agenda-item:hover,
   border-radius: 999px;
 }
 
+.agenda-event-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+
+.agenda-event-main {
+  display: grid;
+  grid-template-columns: 5.8rem minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+
 .reminder-agenda-item {
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
 }
 
 .agenda-item-main {
@@ -2497,6 +2524,57 @@ button.agenda-item:hover,
   text-align: left;
   background: transparent;
   border: 0;
+}
+
+.inline-delete-button {
+  display: grid;
+  flex: 0 0 auto;
+  width: 1.9rem;
+  height: 1.9rem;
+  padding: 0;
+  place-items: center;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  opacity: 0.45;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast),
+    background var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.inline-delete-button svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.agenda-item:hover .inline-delete-button,
+.agenda-item:focus-within .inline-delete-button,
+.calendar-agenda-row:hover .inline-delete-button,
+.calendar-agenda-row:focus-within .inline-delete-button,
+.reminder-row:hover .inline-delete-button,
+.reminder-row:focus-within .inline-delete-button,
+.inline-delete-button:focus-visible {
+  opacity: 1;
+}
+
+.inline-delete-button:hover:not(:disabled),
+.inline-delete-button:focus-visible {
+  color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+  opacity: 1;
+}
+
+.inline-delete-button:disabled {
+  opacity: 0.25;
 }
 
 .complete-button {
@@ -2544,23 +2622,128 @@ button.agenda-item:hover,
   justify-content: flex-end;
 }
 .calendar-cleanup {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+}
+.calendar-cleanup-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-3);
-  padding: var(--space-4);
-  margin-bottom: var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
 }
 .calendar-cleanup label {
   display: grid;
   gap: var(--space-1);
   font-size: 0.875rem;
 }
-.calendar-cleanup small {
-  flex-basis: 100%;
+.calendar-cleanup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.calendar-cleanup-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-secondary);
+}
+.calendar-cleanup-preview {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-bg-primary);
+  border: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
+  border-radius: var(--radius-sm);
+}
+.calendar-cleanup-preview-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.calendar-cleanup-preview-tools input[type='search'] {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.calendar-cleanup-list {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 14rem;
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.calendar-cleanup-list label {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: 0.35rem 0.45rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.calendar-cleanup-list label:hover {
+  background: var(--color-bg-card-light);
+}
+.calendar-cleanup-list span {
+  display: grid;
+  min-width: 0;
+  gap: 0.08rem;
+}
+.calendar-cleanup-list strong {
+  font-size: var(--font-size-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.calendar-cleanup-list small {
+  color: var(--color-text-secondary);
+  font-size: 0.7rem;
+}
+.calendar-cleanup > small {
+  color: var(--color-text-secondary);
   line-height: 1.5;
+}
+
+.bulk-select-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  margin: var(--space-3) 0 0;
+  background: var(--color-bg-secondary);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+.bulk-select-count {
+  font-size: var(--font-size-xs);
+  font-weight: 800;
+  color: var(--color-text-secondary);
+}
+.bulk-select-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+.bulk-select-checkbox {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: 0 0 auto;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--color-accent);
 }
 
 .icon-button,
@@ -2891,6 +3074,19 @@ button.agenda-item:hover,
   scrollbar-color: var(--color-accent) transparent;
 }
 
+.calendar-agenda-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+}
+
+.calendar-agenda-row[data-selecting='true'] {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
 .calendar-agenda-item {
   display: grid;
   grid-template-columns: 4.25rem minmax(0, 1fr) auto;
@@ -3114,6 +3310,20 @@ button.agenda-item:hover,
   font-size: var(--font-size-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.reminders-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.reminder-row-end {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
 }
 
 .overdue-chip {

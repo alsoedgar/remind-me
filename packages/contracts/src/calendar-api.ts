@@ -163,6 +163,69 @@ export const calendarBatchApplyRequestSchema = z
   })
   .strict()
 
+export const maxBulkDeleteIds = 50_000
+
+export const cleanupWindowSchema = z
+  .object({
+    timezone: ianaTimeZoneSchema,
+    start: localDateSchema.nullable(),
+    end: localDateSchema.nullable(),
+    completedOnly: z.boolean()
+  })
+  .strict()
+  .refine(
+    (w) =>
+      (w.completedOnly || w.start !== null || w.end !== null) &&
+      (!w.start || !w.end || w.start <= w.end)
+  )
+
+export const calendarCleanupScopeSchema = z.enum(['events', 'reminders', 'both'])
+
+export const calendarCleanupPreviewRequestSchema = z
+  .object({
+    scope: calendarCleanupScopeSchema,
+    window: cleanupWindowSchema.nullable()
+  })
+  .strict()
+
+export const calendarCleanupPreviewResultSchema = z
+  .object({
+    events: z.array(eventEntitySchema),
+    reminders: z.array(reminderEntitySchema)
+  })
+  .strict()
+
+export const calendarDeleteEntitiesRequestSchema = z
+  .object({
+    eventIds: z.array(identifierSchema).max(maxBulkDeleteIds),
+    reminderIds: z.array(identifierSchema).max(maxBulkDeleteIds),
+    summary: z.string().trim().min(1).max(2_000).optional(),
+    range: calendarSnapshotRequestSchema
+  })
+  .strict()
+  .superRefine((payload, context) => {
+    if (payload.eventIds.length === 0 && payload.reminderIds.length === 0) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Select at least one item to delete'
+      })
+    }
+    if (new Set(payload.eventIds).size !== payload.eventIds.length) {
+      context.addIssue({ code: 'custom', message: 'Event IDs must be unique' })
+    }
+    if (new Set(payload.reminderIds).size !== payload.reminderIds.length) {
+      context.addIssue({ code: 'custom', message: 'Reminder IDs must be unique' })
+    }
+  })
+
+export const eventDeleteOccurrenceRequestSchema = z
+  .object({
+    eventId: identifierSchema,
+    occurrenceStartUtc: isoInstantSchema,
+    range: calendarSnapshotRequestSchema
+  })
+  .strict()
+
 export const availabilityRequestSchema = calendarSnapshotRequestSchema.extend({
   excludeEventId: identifierSchema.nullable()
 })
@@ -234,6 +297,11 @@ export type EventForm = z.infer<typeof eventFormSchema>
 export type ReminderForm = z.infer<typeof reminderFormSchema>
 export type CalendarBatchItem = z.infer<typeof calendarBatchItemSchema>
 export type CalendarBatchApplyRequest = z.infer<typeof calendarBatchApplyRequestSchema>
+export type CalendarCleanupScope = z.infer<typeof calendarCleanupScopeSchema>
+export type CalendarCleanupPreviewRequest = z.infer<typeof calendarCleanupPreviewRequestSchema>
+export type CalendarCleanupPreviewResult = z.infer<typeof calendarCleanupPreviewResultSchema>
+export type CalendarDeleteEntitiesRequest = z.infer<typeof calendarDeleteEntitiesRequestSchema>
+export type EventDeleteOccurrenceRequest = z.infer<typeof eventDeleteOccurrenceRequestSchema>
 export type EventOccurrence = z.infer<typeof eventOccurrenceSchema>
 export type CalendarSnapshotRequest = z.infer<typeof calendarSnapshotRequestSchema>
 export type CalendarSnapshot = z.infer<typeof calendarSnapshotSchema>

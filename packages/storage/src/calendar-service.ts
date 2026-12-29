@@ -9,16 +9,20 @@ import {
   refreshReminderDocumentImportIdentity,
   resolveLocalDateTime
 } from '@remind-me/calendar-engine'
+import { cleanupSelection } from '@remind-me/assistant-core'
 import {
   availabilityResultSchema,
   availabilityRequestSchema,
   calendarBackupSchema,
+  calendarCleanupPreviewRequestSchema,
+  calendarCleanupPreviewResultSchema,
   calendarMutationResultSchema,
   calendarSnapshotRequestSchema,
   calendarSnapshotSchema,
   dataDeleteAllResultSchema,
   eventEntitySchema,
   eventFormSchema,
+  isoInstantSchema,
   preferencesEntitySchema,
   recurrenceExceptionEntitySchema,
   reminderEntitySchema,
@@ -28,6 +32,8 @@ import {
   type AvailabilityRequest,
   type CalendarBackup,
   type CalendarBatchItem,
+  type CalendarCleanupPreviewRequest,
+  type CalendarCleanupPreviewResult,
   type CalendarMutationResult,
   type CalendarOperation,
   type CalendarSnapshot,
@@ -280,6 +286,46 @@ export class PersistentCalendarService {
       assistantProposalId
     )
     return calendarMutationResultSchema.parse({ snapshot: this.getSnapshot(range), receipt })
+  }
+
+  deleteOccurrence(
+    eventId: string,
+    occurrenceStartUtc: string,
+    range: CalendarSnapshotRequest,
+    actor: 'manual' | 'assistant' | 'import' = 'manual'
+  ): CalendarMutationResult {
+    const event = this.repository.getEvent(eventId)
+    if (!event) throw new Error('The event no longer exists')
+    if (!event.recurrence) throw new Error('Only repeating events can delete a single date')
+    const startUtc = isoInstantSchema.parse(occurrenceStartUtc)
+    const originalDate = Temporal.Instant.from(startUtc)
+      .toZonedDateTimeISO(event.timezone)
+      .toPlainDate()
+      .toString()
+    const exception = recurrenceExceptionEntitySchema.parse({
+      id: `exception:${randomUUID()}`,
+      parentEventId: event.id,
+      originalDate,
+      kind: 'cancelled',
+      replacementEventId: null,
+      createdAt: new Date().toISOString()
+    })
+    const receipt = this.repository.saveRecurrenceException(
+      exception,
+      `Removed “${event.title}” on ${originalDate}.`,
+      actor
+    )
+    return calendarMutationResultSchema.parse({ snapshot: this.getSnapshot(range), receipt })
+  }
+
+  previewCleanup(input: CalendarCleanupPreviewRequest): CalendarCleanupPreviewResult {
+    const request = calendarCleanupPreviewRequestSchema.parse(input)
+    const selection = cleanupSelection(
+      request.window ? { scope: request.scope, window: request.window } : { scope: request.scope },
+      this.repository.listEvents(),
+      this.repository.listReminders()
+    )
+    return calendarCleanupPreviewResultSchema.parse(selection)
   }
 
   saveReminder(

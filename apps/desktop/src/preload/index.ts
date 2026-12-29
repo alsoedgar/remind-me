@@ -79,6 +79,21 @@ const bridge: RemindMeBridge = {
     const response: unknown = await ipcRenderer.invoke(ipcChannels.calendarApplyBatch, request)
     return ipcContracts[ipcChannels.calendarApplyBatch].response.parse(response)
   },
+  previewCleanup: async (input) => {
+    const request = ipcContracts[ipcChannels.calendarPreviewCleanup].request.parse(input)
+    const response: unknown = await ipcRenderer.invoke(ipcChannels.calendarPreviewCleanup, request)
+    return ipcContracts[ipcChannels.calendarPreviewCleanup].response.parse(response)
+  },
+  deleteEntities: async (eventIds, reminderIds, range, summary) => {
+    const request = ipcContracts[ipcChannels.calendarDeleteEntities].request.parse({
+      eventIds,
+      reminderIds,
+      range,
+      ...(summary ? { summary } : {})
+    })
+    const response: unknown = await ipcRenderer.invoke(ipcChannels.calendarDeleteEntities, request)
+    return ipcContracts[ipcChannels.calendarDeleteEntities].response.parse(response)
+  },
   saveEvent: async (form, range) => {
     const request = ipcContracts[ipcChannels.eventSave].request.parse({ form, range })
     const response: unknown = await ipcRenderer.invoke(ipcChannels.eventSave, request)
@@ -91,6 +106,15 @@ const bridge: RemindMeBridge = {
     })
     const response: unknown = await ipcRenderer.invoke(ipcChannels.eventDelete, request)
     return ipcContracts[ipcChannels.eventDelete].response.parse(response)
+  },
+  deleteEventOccurrence: async (eventId, occurrenceStartUtc, range) => {
+    const request = ipcContracts[ipcChannels.eventDeleteOccurrence].request.parse({
+      eventId,
+      occurrenceStartUtc,
+      range
+    })
+    const response: unknown = await ipcRenderer.invoke(ipcChannels.eventDeleteOccurrence, request)
+    return ipcContracts[ipcChannels.eventDeleteOccurrence].response.parse(response)
   },
   saveReminder: async (form, range) => {
     const request = ipcContracts[ipcChannels.reminderSave].request.parse({ form, range })

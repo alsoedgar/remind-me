@@ -2,32 +2,23 @@ import { z } from 'zod'
 import { flexModelJobStatusSchema } from './flex-model-api'
 import {
   calendarBatchItemSchema,
+  calendarCleanupScopeSchema,
   calendarSnapshotRequestSchema,
   calendarSnapshotSchema,
+  cleanupWindowSchema,
   eventFormSchema,
+  maxBulkDeleteIds,
   mutationReceiptSchema,
   reminderFormSchema
 } from './calendar-api'
 import { calendarIRResolvedSchema, calendarOperationSchema, riskLevelSchema } from './calendar-ir'
-import { identifierSchema, isoInstantSchema, localDateSchema, ianaTimeZoneSchema } from './common'
+import { identifierSchema, isoInstantSchema } from './common'
 import { assistantDialogueStateSchema } from './dialogue-state'
 import { conversationTurnEntitySchema } from './entities'
 
 const assistantProposalItemSchema = calendarBatchItemSchema
 
-export const cleanupWindowSchema = z
-  .object({
-    timezone: ianaTimeZoneSchema,
-    start: localDateSchema.nullable(),
-    end: localDateSchema.nullable(),
-    completedOnly: z.boolean()
-  })
-  .strict()
-  .refine(
-    (w) =>
-      (w.completedOnly || w.start !== null || w.end !== null) &&
-      (!w.start || !w.end || w.start <= w.end)
-  )
+export { cleanupWindowSchema }
 export type CleanupWindow = z.infer<typeof cleanupWindowSchema>
 
 export const assistantProposalPayloadSchema = z.discriminatedUnion('kind', [
@@ -40,9 +31,9 @@ export const assistantProposalPayloadSchema = z.discriminatedUnion('kind', [
     .object({
       kind: z.literal('bulk-delete'),
       window: cleanupWindowSchema.optional(),
-      scope: z.enum(['events', 'reminders', 'both']),
-      eventIds: z.array(identifierSchema).max(50_000),
-      reminderIds: z.array(identifierSchema).max(50_000)
+      scope: calendarCleanupScopeSchema,
+      eventIds: z.array(identifierSchema).max(maxBulkDeleteIds),
+      reminderIds: z.array(identifierSchema).max(maxBulkDeleteIds)
     })
     .strict()
     .superRefine((payload, context) => {

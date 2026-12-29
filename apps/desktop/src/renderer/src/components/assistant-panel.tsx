@@ -45,25 +45,20 @@ function bulkDeletePreview(
     new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: timezone }).format(
       new Date(iso)
     )
-  const preview = [
+  return [
     ...snapshot.events
       .filter((event) => eventIds.has(event.id))
-      .slice(0, 6)
       .map(
         (event) =>
           `${date(event.startUtc, event.allDay ? event.timezone : (payload.window?.timezone ?? event.timezone))} · ${event.title}${event.recurrence ? ' (series)' : ''}`
       ),
     ...snapshot.reminders
       .filter((reminder) => reminderIds.has(reminder.id))
-      .slice(0, 6)
       .map(
         (reminder) =>
           `Reminder · ${reminder.title}${reminder.dueAtUtc ? ' · ' + date(reminder.dueAtUtc, payload.window?.timezone ?? reminder.timezone) : ''}${reminder.recurrence ? ' (series)' : ''}`
       )
-  ].slice(0, 8)
-  const remainder = payload.eventIds.length + payload.reminderIds.length - preview.length
-  if (remainder > 0) preview.push(`…and ${remainder} more`)
-  return preview
+  ]
 }
 
 function compactClarificationLabel(option: string): string {
@@ -310,6 +305,10 @@ export function AssistantPanel({
   }
 
   const proposal = conversation?.activeProposal
+  const [bulkPreviewExpanded, setBulkPreviewExpanded] = useState(false)
+  useEffect(() => {
+    setBulkPreviewExpanded(false)
+  }, [proposal?.id])
   const details = proposal
     ? proposalDetails(proposal, snapshot?.preferences.locale ?? 'en-US')
     : null
@@ -318,6 +317,10 @@ export function AssistantPanel({
     ? bulkClearPayload.eventIds.length + bulkClearPayload.reminderIds.length
     : 0
   const bulkClearPreview = bulkClearPayload ? bulkDeletePreview(bulkClearPayload, snapshot) : []
+  const visibleBulkPreview =
+    bulkPreviewExpanded || bulkClearPreview.length <= 8
+      ? bulkClearPreview
+      : bulkClearPreview.slice(0, 8)
   const compact = mode === 'compact'
   const tiny = compact && compactVariant === 'tiny'
   const pendingClarification = conversation?.dialogueState.pendingClarification ?? null
@@ -695,11 +698,25 @@ export function AssistantPanel({
                 </ol>
               ) : null}
               {bulkClearPreview.length > 0 ? (
-                <ol className="proposal-batch-list" aria-label="Items included in this clear">
-                  {bulkClearPreview.map((summary, index) => (
-                    <li key={`${index}-${summary}`}>{summary}</li>
-                  ))}
-                </ol>
+                <div className="proposal-batch-wrap">
+                  <ol className="proposal-batch-list" aria-label="Items included in this clear">
+                    {visibleBulkPreview.map((summary, index) => (
+                      <li key={`${index}-${summary}`}>{summary}</li>
+                    ))}
+                  </ol>
+                  {bulkClearPreview.length > 8 ? (
+                    <button
+                      className="text-button proposal-batch-toggle"
+                      type="button"
+                      aria-expanded={bulkPreviewExpanded}
+                      onClick={() => setBulkPreviewExpanded((current) => !current)}
+                    >
+                      {bulkPreviewExpanded
+                        ? 'Show fewer'
+                        : `Show all ${bulkClearPreview.length} items`}
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
               <div className="proposal-actions">
                 <button

@@ -275,6 +275,36 @@ export function registerCalendarIpcHandlers(dependencies: IpcHandlerDependencies
     return ipcContracts[ipcChannels.calendarApplyBatch].response.parse(response)
   })
 
+  ipcMain.handle(ipcChannels.calendarPreviewCleanup, (event, payload: unknown) => {
+    validate(event)
+    const request = ipcContracts[ipcChannels.calendarPreviewCleanup].request.parse(payload)
+    return ipcContracts[ipcChannels.calendarPreviewCleanup].response.parse(
+      service.previewCleanup(request)
+    )
+  })
+
+  ipcMain.handle(ipcChannels.calendarDeleteEntities, (event, payload: unknown) => {
+    validate(event)
+    const request = ipcContracts[ipcChannels.calendarDeleteEntities].request.parse(payload)
+    const eventCount = request.eventIds.length
+    const reminderCount = request.reminderIds.length
+    const summary =
+      request.summary ??
+      (eventCount > 0 && reminderCount > 0
+        ? `Deleted ${eventCount} event${eventCount === 1 ? '' : 's'} and ${reminderCount} reminder${reminderCount === 1 ? '' : 's'}.`
+        : eventCount > 0
+          ? `Deleted ${eventCount} event${eventCount === 1 ? '' : 's'}.`
+          : `Deleted ${reminderCount} reminder${reminderCount === 1 ? '' : 's'}.`)
+    const response = service.deleteEntities(
+      request.eventIds,
+      request.reminderIds,
+      summary,
+      request.range
+    )
+    afterMutation()
+    return ipcContracts[ipcChannels.calendarDeleteEntities].response.parse(response)
+  })
+
   ipcMain.handle(ipcChannels.eventSave, (event, payload: unknown) => {
     validate(event)
     const request = ipcContracts[ipcChannels.eventSave].request.parse(payload)
@@ -289,6 +319,18 @@ export function registerCalendarIpcHandlers(dependencies: IpcHandlerDependencies
     const response = service.deleteEvent(request.target.id, request.range)
     afterMutation()
     return ipcContracts[ipcChannels.eventDelete].response.parse(response)
+  })
+
+  ipcMain.handle(ipcChannels.eventDeleteOccurrence, (event, payload: unknown) => {
+    validate(event)
+    const request = ipcContracts[ipcChannels.eventDeleteOccurrence].request.parse(payload)
+    const response = service.deleteOccurrence(
+      request.eventId,
+      request.occurrenceStartUtc,
+      request.range
+    )
+    afterMutation()
+    return ipcContracts[ipcChannels.eventDeleteOccurrence].response.parse(response)
   })
 
   ipcMain.handle(ipcChannels.reminderSave, (event, payload: unknown) => {

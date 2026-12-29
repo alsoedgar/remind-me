@@ -666,4 +666,206 @@ describe('SqliteCalendarRepository', () => {
       targetRepository.close()
     }
   })
+
+  it('pluralizes undo summaries accurately for single, bulk, and mixed mutations', () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    const service = new PersistentCalendarService(repository)
+    try {
+      const eventIds = Array.from(
+        { length: 5 },
+        (_, i) =>
+          service
+            .saveEvent({ ...eventForm, title: `Event ${i + 1}` }, range)
+            .snapshot.events.find((e) => e.title === `Event ${i + 1}`)!.id
+      )
+      service.deleteEntities(eventIds, [], 'Deleted 5 events.', range)
+      expect(service.undoLastAction(range).receipt.summary).toBe('Undid: deleted 5 events')
+
+      const reminderIds = Array.from(
+        { length: 3 },
+        (_, i) =>
+          service
+            .saveReminder({ ...reminderForm, title: `Reminder ${i + 1}` }, range)
+            .snapshot.reminders.find((r) => r.title === `Reminder ${i + 1}`)!.id
+      )
+      service.deleteEntities(eventIds.slice(0, 2), reminderIds, 'Cleared selection.', range)
+      expect(service.undoLastAction(range).receipt.summary).toBe(
+        'Undid: deleted 2 events and 3 reminders'
+      )
+
+      service.deleteEvent(eventIds[0]!, range)
+      expect(service.undoLastAction(range).receipt.summary).toBe('Undid: deleted an event')
+
+      service.deleteReminder(reminderIds[0]!, range)
+      expect(service.undoLastAction(range).receipt.summary).toBe('Undid: deleted a reminder')
+
+      service.applyBatch(
+        [
+          { kind: 'event-save', form: { ...eventForm, title: 'Batch E1' } },
+          { kind: 'event-save', form: { ...eventForm, title: 'Batch E2' } },
+          { kind: 'reminder-save', form: { ...reminderForm, title: 'Batch R1' } }
+        ],
+        'Added batch.',
+        range
+      )
+      expect(service.undoLastAction(range).receipt.summary).toBe(
+        'Undid: created 2 events and 1 reminder'
+      )
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('deletes a single recurring event occurrence in the event timezone and supports undo', () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    const service = new PersistentCalendarService(repository)
+    try {
+      const created = service.saveEvent(
+        {
+          ...eventForm,
+          title: 'Evening check-in',
+          startDate: '2026-03-08',
+          startTime: '20:00',
+          endDate: '2026-03-08',
+          endTime: '21:00',
+          timezone: 'America/Chicago',
+          recurrence: {
+            frequency: 'daily',
+            interval: 1,
+            byWeekday: [],
+            byMonthDay: [],
+            end: { kind: 'count', count: 4 }
+          }
+        },
+        range
+      )
+      const series = created.snapshot.events[0]!
+      const secondOccurrence = created.snapshot.occurrences.find(
+        (occurrence) => occurrence.originalDate === '2026-03-09'
+      )!
+      // 20:00 CDT on 2026-03-09 is 2026-03-10T01:00:00.000Z in UTC.
+      expect(secondOccurrence.startUtc).toBe('2026-03-10T01:00:00.000Z')
+
+      const removed = service.deleteOccurrence(series.id, secondOccurrence.startUtc, range)
+      expect(removed.receipt.summary).toBe('Removed “Evening check-in” on 2026-03-09.')
+      expect(removed.snapshot.occurrences.map((o) => o.originalDate)).toEqual([
+        '2026-03-08',
+        '2026-03-10',
+        '2026-03-11'
+      ])
+
+      const undone = service.undoLastAction(range)
+      expect(undone.receipt.summary).toBe('Undid: removed a date from a repeating event')
+      expect(undone.snapshot.occurrences.map((o) => o.originalDate)).toEqual([
+        '2026-03-08',
+        '2026-03-09',
+        '2026-03-10',
+        '2026-03-11'
+      ])
+
+      const singleEvent = service
+        .saveEvent({ ...eventForm, title: 'One-off' }, range)
+        .snapshot.events.find((e) => e.title === 'One-off')!
+      expect(() => service.deleteOccurrence(singleEvent.id, singleEvent.startUtc, range)).toThrow(
+        /repeating/iu
+      )
+      expect(() =>
+        service.deleteOccurrence('event:missing', secondOccurrence.startUtc, range)
+      ).toThrow(/no longer exists/iu)
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('previews direct cleanup selections accurately and deletes selected subsets atomically', () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    const service = new PersistentCalendarService(repository)
+    try {
+      const keepEvent = service
+        .saveEvent(
+          { ...eventForm, title: 'Keep day 10', startDate: '2026-03-10', endDate: '2026-03-10' },
+          range
+        )
+        .snapshot.events.find((e) => e.title === 'Keep day 10')!
+      const dropEvent = service
+        .saveEvent(
+          { ...eventForm, title: 'Drop day 08', startDate: '2026-03-08', endDate: '2026-03-08' },
+          range
+        )
+        .snapshot.events.find((e) => e.title === 'Drop day 08')!
+      const repeatEvent = service
+        .saveEvent(
+          {
+            ...eventForm,
+            title: 'Series',
+            startDate: '2026-03-08',
+            endDate: '2026-03-08',
+            recurrence: {
+              frequency: 'daily',
+              interval: 1,
+              byWeekday: [],
+              byMonthDay: [],
+              end: { kind: 'never' }
+            }
+          },
+          range
+        )
+        .snapshot.events.find((e) => e.title === 'Series')!
+
+      const activeReminder = service
+        .saveReminder({ ...reminderForm, title: 'Active task', dueDate: '2026-03-08' }, range)
+        .snapshot.reminders.find((r) => r.title === 'Active task')!
+      const completedReminder = service
+        .saveReminder({ ...reminderForm, title: 'Done task', dueDate: '2026-03-09' }, range)
+        .snapshot.reminders.find((r) => r.title === 'Done task')!
+      service.completeReminder(completedReminder.id, range)
+
+      const dayPreview = service.previewCleanup({
+        scope: 'both',
+        window: {
+          timezone: 'America/Chicago',
+          start: '2026-03-08',
+          end: '2026-03-08',
+          completedOnly: false
+        }
+      })
+      expect(dayPreview.events.map((e) => e.id)).toEqual([dropEvent.id])
+      expect(dayPreview.reminders.map((r) => r.id)).toEqual([activeReminder.id])
+
+      const completedPreview = service.previewCleanup({
+        scope: 'reminders',
+        window: {
+          timezone: 'America/Chicago',
+          start: null,
+          end: null,
+          completedOnly: true
+        }
+      })
+      expect(completedPreview.events).toEqual([])
+      expect(completedPreview.reminders.map((r) => r.id)).toEqual([completedReminder.id])
+
+      const allPreview = service.previewCleanup({ scope: 'events', window: null })
+      expect(new Set(allPreview.events.map((e) => e.id))).toEqual(
+        new Set([keepEvent.id, dropEvent.id, repeatEvent.id])
+      )
+
+      const deleted = service.deleteEntities(
+        [dropEvent.id],
+        [activeReminder.id],
+        'Deleted 1 event and 1 reminder.',
+        range
+      )
+      expect(deleted.snapshot.events.map((e) => e.id)).not.toContain(dropEvent.id)
+      expect(deleted.snapshot.events.map((e) => e.id)).toContain(keepEvent.id)
+      expect(deleted.snapshot.reminders.map((r) => r.id)).not.toContain(activeReminder.id)
+      expect(deleted.snapshot.reminders.map((r) => r.id)).toContain(completedReminder.id)
+
+      const undone = service.undoLastAction(range)
+      expect(undone.receipt.summary).toBe('Undid: deleted 1 event and 1 reminder')
+      expect(undone.snapshot.events.map((e) => e.id)).toContain(dropEvent.id)
+      expect(undone.snapshot.reminders.map((r) => r.id)).toContain(activeReminder.id)
+    } finally {
+      repository.close()
+    }
+  })
 })
