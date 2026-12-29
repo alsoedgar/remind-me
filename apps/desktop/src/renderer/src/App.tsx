@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode
+} from 'react'
 import type {
   AppInfo,
   AppWindowMode,
@@ -1710,7 +1717,7 @@ function SettingsView({
     if (busy || !timezoneValid || !timezoneDirty) return
     void updatePreferences({ timezone: trimmedTimezone })
   }
-  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+  const handleTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number): void => {
     let nextIndex: number
     if (event.key === 'ArrowRight') nextIndex = (index + 1) % settingsTabs.length
     else if (event.key === 'ArrowLeft')
