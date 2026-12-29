@@ -199,7 +199,7 @@ describe('optional OpenAI connection', () => {
     })
     expect(body.tools).toBeUndefined()
     expect(body.input[0].content).toHaveLength(1)
-    expect(body.instructions).toContain('Reminders may have no due date')
+    expect(body.instructions).toContain('Reminders without timing omit whenText')
   })
 
   it.each([

@@ -101,8 +101,10 @@ export function selectFlexModelRuntimeProfile(
       label: 'Automatic balanced',
       backend,
       threads: threadCount(logicalThreads, accelerated ? 8 : 12),
-      contextSize: 4096,
-      sequences: 1,
+      // Two 2K sequences reuse the same 4K KV-token budget while avoiding
+      // prefix-cache eviction when switching between planning and chat.
+      contextSize: 2048,
+      sequences: 2,
       batchSize: 512,
       maxChatTokens: accelerated ? 112 : 80,
       idleUnloadMs: 5 * 60_000,

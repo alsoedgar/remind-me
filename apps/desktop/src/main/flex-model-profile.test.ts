@@ -40,11 +40,12 @@ describe('optional flex-model hardware profiles', () => {
       id: 'balanced',
       backend: 'cpu',
       threads: 6,
-      contextSize: 4096,
-      sequences: 1,
+      contextSize: 2048,
+      sequences: 2,
       batchSize: 512,
       maxChatTokens: 80
     })
+    expect(profile.contextSize * profile.sequences).toBe(4096)
   })
 
   it('spends the former 8K KV budget on independent planner and chat caches', () => {

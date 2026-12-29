@@ -56,8 +56,23 @@ These improvements work today with `Qwen3-1.7B-Q4_K_M` (and carry directly over 
 5. **Tighten `evals/flex-model/phase0-quality/` assertions.**
    - Add explicit `kind` assertions (`answer`, `clarification`, `offline-limit`, `refusal`) and false-refusal checks so regressions like `chat.general-study-advice` (`kind: "refusal"`) and `chat.offline-current-fact` (`kind: "clarification"`) fail loudly instead of passing on keyword overlap alone.
 
+## Measured Local Benchmark Results (`node-llama-cpp 3.20.0`, Linux x64 CPU, 3 threads)
+
+Measured on this environment against `evals/flex-model/phase0-quality/cases.json` using strict JSON grammar and `cleanPlanOutput()` / envelope `kind` validation (`plan` + `chat` subset of 8 cases unless noted):
+
+| Model                                       | File size | Peak RSS          | Cold TTFT         | Warm TTFT       | Prefix-cache reuse? | Grounding / `kind` score     |
+| ------------------------------------------- | --------- | ----------------- | ----------------- | --------------- | ------------------- | ---------------------------- |
+| `Qwen3-1.7B-Q4_K_M` (full prompt, 849 tok)  | `1.28 GB` | `2,763 MiB`       | `23.0 s`          | `1.4–1.8 s`     | Yes                 | `10/12` (legacy report)      |
+| **`Qwen3-1.7B-Q4_K_M` (compact, ~359 tok)** | `1.28 GB` | `2,640–3,142 MiB` | **`10.3–11.0 s`** | **`0.9–1.8 s`** | **Yes**             | **`7/7` chat, `9/12` total** |
+| `LiquidAI/LFM2.5-1.2B-Instruct-Q4_K_M`      | `698 MiB` | `1,431–1,510 MiB` | `7.6 s`           | `7.4–8.1 s`     | No (re-prefills)    | `2/8`                        |
+| `unsloth/Qwen3.5-0.8B-Q4_K_M`               | `508 MiB` | `1,360–1,691 MiB` | `7.6 s`           | `5.2–8.6 s`     | No (re-prefills)    | `0/8` (broken `{` opening)   |
+
+### Decision
+
+Keep **`Qwen3-1.7B-Q4_K_M`** as the pinned optional fallback. Although `LFM2.5-1.2B-Instruct` and `Qwen3.5-0.8B` are smaller and use ~45–50% less RAM, `node-llama-cpp 3.20.0` re-prefills hybrid SSM/DeltaNet states on every turn (`5–8 s` warm TTFT vs `0.9–1.8 s` for Qwen3), and both scored poorly on strict grounded JSON extraction (`2/8` and `0/8`). Compressing Qwen3's prompts cut cold planner TTFT by **>53%**, fixed both chat `kind` bugs (`chat.general-study-advice` no longer falsely refuses and `chat.offline-current-fact` returns `offline-limit`), and kept `7/7` chat cases passing.
+
 ## Recommended Next Steps
 
-1. Run a controlled local probe comparing `Qwen3-1.7B-Q4_K_M` (with compressed prompt) vs `LiquidAI/LFM2.5-1.2B-Instruct-GGUF` (`Q4_K_M`) on the tightened `phase0-quality` suite across Windows x64 CPU and macOS arm64 (Metal/CPU).
-2. Check whether `node-llama-cpp` ships a `llama.cpp` build supporting `LFM3-1.7B` and `Qwen3.5` (Gated DeltaNet) before budgeting an upgrade.
-3. Preserve an Apache-2.0 option (`Qwen3-1.7B` or `Qwen3.5-2B`) alongside any LFM-licensed model so downstream commercial distributors are never blocked by the \$10M revenue threshold.
+1. Re-run `pnpm flex:quality:phase0` on Windows/macOS reference hardware after these prompt and `balanced`-tier dual-sequence changes to re-attest `evals/flex-model/phase0-quality/real-qwen.latest.json`.
+2. Re-evaluate `LFM2.5-1.2B-Instruct`, `LFM3-1.7B`, and `Qwen3.5` once newer `node-llama-cpp` releases support persistent prefix caching for hybrid architectures and fix GBNF opening syntax for `Qwen3.5`.
+3. Preserve an Apache-2.0 option alongside any LFM-licensed model so downstream commercial distributors are never blocked by the \$10M revenue threshold.

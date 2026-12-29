@@ -7,7 +7,7 @@
     "architecture": "HashFrame Context joint semantic and AssistantPlan advisory planner",
     "parameterCount": 4796416,
     "quantization": "symmetric-int8-per-output-channel",
-    "modelBytes": 6414810,
+    "modelBytes": 6414813,
     "mode": "confidence-gated-hybrid",
     "teacherUsed": true,
     "assistantPlanAvailable": true,
@@ -30,8 +30,8 @@
     "turnKindAccuracy": 0.8717948717948718
   },
   "latencyMs": {
-    "median": 1.099920000000111,
-    "p95": 2.6157289999999875
+    "median": 1.1510710000000017,
+    "p95": 2.7897669999999835
   },
   "assertions": {
     "typescriptInt8Parity": true,

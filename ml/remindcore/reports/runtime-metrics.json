@@ -7,7 +7,7 @@
     "architecture": "HashFrame Context joint semantic and AssistantPlan advisory planner",
     "parameterCount": 4796416,
     "quantization": "symmetric-int8-per-output-channel",
-    "modelBytes": 6414810,
+    "modelBytes": 6414813,
     "mode": "confidence-gated-hybrid",
     "teacherUsed": true,
     "assistantPlanAvailable": true,
@@ -26,8 +26,8 @@
     "rulesSafeOperationAccuracy": 0.10194174757281553,
     "hybridSafeOperationAccuracy": 0.42718446601941745,
     "warmLatencyMs": {
-      "median": 1.1836570000000393,
-      "p95": 2.180691999999908
+      "median": 1.1487489999999525,
+      "p95": 2.121552999999949
     }
   },
   "assertions": {

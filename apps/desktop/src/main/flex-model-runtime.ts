@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { freemem } from 'node:os'
+import { freemem, totalmem } from 'node:os'
 import { resolve } from 'node:path'
 import { utilityProcess, type UtilityProcess } from 'electron'
 import {
@@ -206,6 +206,7 @@ export class OptionalFlexModelRuntime {
   private readonly modelPath: string
   private readonly partialPath: string
   private readonly statePath: string
+  private readonly verifiedSignaturePath: string
   private runtimeState: RuntimeState = 'idle'
   private enabled: boolean | null = null
   private downloadedBytes = 0
@@ -232,6 +233,7 @@ export class OptionalFlexModelRuntime {
     this.modelPath = resolve(this.modelDirectory, MODEL_FILE)
     this.partialPath = resolve(this.modelDirectory, `${MODEL_FILE}.part`)
     this.statePath = resolve(this.modelDirectory, 'state.json')
+    this.verifiedSignaturePath = resolve(this.modelDirectory, 'verified-signature.json')
   }
 
   async getStatus(): Promise<FlexModelStatus> {
@@ -310,7 +312,8 @@ export class OptionalFlexModelRuntime {
     await this.unload()
     await Promise.all([
       unlink(this.modelPath).catch(() => undefined),
-      unlink(this.partialPath).catch(() => undefined)
+      unlink(this.partialPath).catch(() => undefined),
+      unlink(this.verifiedSignaturePath).catch(() => undefined)
     ])
     this.enabled = false
     this.verifiedSignature = null
@@ -329,7 +332,26 @@ export class OptionalFlexModelRuntime {
     if (!enabled) await this.unload()
     this.runtimeState = 'idle'
     await this.persistState()
+    if (enabled) void this.warmUp()
     return await this.getStatus()
+  }
+
+  /**
+   * Pre-verifies and starts the worker process when the machine has enough free RAM
+   * and the user has not chosen memory-saver mode. Never fails the caller.
+   */
+  async warmUp(): Promise<void> {
+    try {
+      await this.loadPersistedState()
+      if (!this.enabled || this.warmthPolicy === 'memory-saver') return
+      if (this.activeWorkerJob || this.child) return
+      if (totalmem() < 12 * GIBIBYTE || freemem() < 4 * GIBIBYTE) return
+      await this.verifyInstalledModel()
+      await this.ensureChild()
+      this.scheduleIdleUnload()
+    } catch {
+      // Warmup is best-effort; real requests still verify and load on demand.
+    }
   }
 
   async configure(inputValue: unknown): Promise<FlexModelStatus> {
@@ -754,12 +776,28 @@ export class OptionalFlexModelRuntime {
       throw new Error('The installed model file is incomplete.')
     }
     const signature = `${modelStats.size}:${modelStats.mtimeMs}`
-    if (this.verifiedSignature !== signature) {
-      if ((await fileSha256(this.modelPath)) !== MODEL_SHA256) {
-        throw new Error('The installed model failed its SHA-256 integrity check.')
+    if (this.verifiedSignature === signature) return
+    try {
+      const cached = JSON.parse(await readFile(this.verifiedSignaturePath, 'utf8')) as {
+        sha256?: unknown
+        signature?: unknown
       }
-      this.verifiedSignature = signature
+      if (cached.sha256 === MODEL_SHA256 && cached.signature === signature) {
+        this.verifiedSignature = signature
+        return
+      }
+    } catch {
+      // Missing or unreadable cache falls through to a full SHA-256 check.
     }
+    if ((await fileSha256(this.modelPath)) !== MODEL_SHA256) {
+      throw new Error('The installed model failed its SHA-256 integrity check.')
+    }
+    this.verifiedSignature = signature
+    await writeFile(
+      this.verifiedSignaturePath,
+      `${JSON.stringify({ sha256: MODEL_SHA256, signature })}\n`,
+      { encoding: 'utf8' }
+    ).catch(() => undefined)
   }
 
   private async ensureChild(): Promise<UtilityProcess> {

@@ -30,8 +30,8 @@
       "selectivePrecision": 0.0,
       "selectiveCoverage": 0.0,
       "latencyMs": {
-        "median": 3.194773999894096,
-        "p95": 6.237840199992206
+        "median": 3.1780589997651987,
+        "p95": 6.354697999540801
       }
     },
     "developmentSelectiveViable": false
@@ -58,8 +58,8 @@
         "selectivePrecision": 0.0,
         "selectiveCoverage": 0.0,
         "latencyMs": {
-          "median": 4.398045000016282,
-          "p95": 8.249597699705186
+          "median": 8.076635000179522,
+          "p95": 13.805787200544724
         }
       }
     }
@@ -86,8 +86,8 @@
         "selectivePrecision": 0.0,
         "selectiveCoverage": 0.0,
         "latencyMs": {
-          "median": 3.194773999894096,
-          "p95": 6.237840199992206
+          "median": 3.1780589997651987,
+          "p95": 6.354697999540801
         }
       }
     },
@@ -112,8 +112,8 @@
         "selectivePrecision": 0.0,
         "selectiveCoverage": 0.0,
         "latencyMs": {
-          "median": 3.8558470000680245,
-          "p95": 7.2398055000121495
+          "median": 3.736847000254784,
+          "p95": 6.956163399718206
         }
       }
     },
@@ -138,8 +138,8 @@
         "selectivePrecision": 0.0,
         "selectiveCoverage": 0.0,
         "latencyMs": {
-          "median": 4.31112399974154,
-          "p95": 7.977041499998447
+          "median": 4.22865600012301,
+          "p95": 7.7101323997339914
         }
       }
     }
@@ -163,8 +163,8 @@
     "selectivePrecision": 1.0,
     "selectiveCoverage": 0.5171102661596958,
     "latencyMs": {
-      "median": 3.30462300007639,
-      "p95": 6.231759299726036
+      "median": 3.165054999954009,
+      "p95": 6.130735100759921
     }
   },
   "challenge": {
@@ -186,8 +186,8 @@
     "selectivePrecision": 1.0,
     "selectiveCoverage": 0.3923076923076923,
     "latencyMs": {
-      "median": 3.4271044999059086,
-      "p95": 7.068525099975882
+      "median": 3.1708774999970046,
+      "p95": 6.080679049637182
     }
   },
   "quantizedChallenge": {
@@ -209,8 +209,8 @@
     "selectivePrecision": 1.0,
     "selectiveCoverage": 0.3923076923076923,
     "latencyMs": {
-      "median": 3.60799149984814,
-      "p95": 6.916139999998447
+      "median": 3.218548000404553,
+      "p95": 6.3116906998402555
     }
   },
   "shippedBaseline": {
@@ -339,8 +339,8 @@
   "artifacts": {
     "model": {
       "path": "models/remindcore/remindcore-v0.1-int8.json",
-      "bytes": 6414810,
-      "sha256": "dbcaf6661344d18756d8608899aab952553360941b12ae90e4cb0d953600d097"
+      "bytes": 6414813,
+      "sha256": "2df53b47dd9381b5873ce93e6c22959787949f5f197fedde6bb8b8cb91b7a2aa"
     },
     "tokenizer": {
       "path": "models/remindcore/tokenizer.json",
