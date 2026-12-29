@@ -19,6 +19,7 @@ import {
   dataDeleteAllResultSchema,
   eventEntitySchema,
   eventFormSchema,
+  isoInstantSchema,
   preferencesEntitySchema,
   recurrenceExceptionEntitySchema,
   reminderEntitySchema,
@@ -348,6 +349,74 @@ export class PersistentCalendarService {
       next
         ? `Completed “${reminder.title}” and scheduled its next occurrence.`
         : `Completed “${reminder.title}”.`,
+      actor,
+      assistantProposalId
+    )
+    return calendarMutationResultSchema.parse({ snapshot: this.getSnapshot(range), receipt })
+  }
+
+  reopenReminder(
+    id: string,
+    range: CalendarSnapshotRequest,
+    actor: 'manual' | 'assistant' | 'import' = 'manual',
+    assistantProposalId: string | null = null
+  ): CalendarMutationResult {
+    const reminder = this.repository.getReminder(id)
+    if (!reminder) throw new Error('The reminder no longer exists')
+    if (reminder.status !== 'completed') throw new Error('This reminder is not complete.')
+    const now = new Date().toISOString()
+    const reopened = reminderEntitySchema.parse({
+      ...reminder,
+      status: 'active',
+      completedAt: null,
+      updatedAt: now
+    })
+    const receipt = this.repository.saveReminder(
+      reopened,
+      'reminder.update',
+      `Reopened “${reminder.title}”.`,
+      actor,
+      assistantProposalId
+    )
+    return calendarMutationResultSchema.parse({ snapshot: this.getSnapshot(range), receipt })
+  }
+
+  snoozeReminder(
+    id: string,
+    inputUntilUtc: string,
+    range: CalendarSnapshotRequest,
+    actor: 'manual' | 'assistant' | 'import' = 'manual',
+    assistantProposalId: string | null = null
+  ): CalendarMutationResult {
+    const untilUtc = isoInstantSchema.parse(inputUntilUtc)
+    const reminder = this.repository.getReminder(id)
+    if (!reminder) throw new Error('The reminder no longer exists')
+    if (reminder.status === 'cancelled') throw new Error('This reminder is cancelled.')
+    const now = new Date().toISOString()
+    const zonedDue = Temporal.Instant.from(untilUtc).toZonedDateTimeISO(reminder.timezone)
+    const snoozed = reminderEntitySchema.parse({
+      ...reminder,
+      dueAtUtc: untilUtc,
+      status: 'active',
+      completedAt: null,
+      importIdentity: reminder.importIdentity
+        ? refreshReminderDocumentImportIdentity(reminder.importIdentity, {
+            id: null,
+            calendarId: reminder.calendarId,
+            title: reminder.title,
+            notes: reminder.notes,
+            dueDate: zonedDue.toPlainDate().toString(),
+            dueTime: zonedDue.toPlainTime().toString({ smallestUnit: 'minute' }),
+            timezone: reminder.timezone,
+            recurrence: reminder.recurrence
+          })
+        : null,
+      updatedAt: now
+    })
+    const receipt = this.repository.saveReminder(
+      snoozed,
+      'reminder.update',
+      `Snoozed “${reminder.title}”.`,
       actor,
       assistantProposalId
     )

@@ -620,6 +620,82 @@ describe('SqliteCalendarRepository', () => {
     }
   })
 
+  it('reopens a completed reminder, supports undo, and rejects invalid states', () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    const service = new PersistentCalendarService(repository)
+    try {
+      const created = service.saveReminder(reminderForm, range)
+      const reminder = created.snapshot.reminders[0]!
+
+      expect(() => service.reopenReminder('reminder:missing', range)).toThrow(/no longer exists/iu)
+      expect(() => service.reopenReminder(reminder.id, range)).toThrow(/not complete/iu)
+
+      const completed = service.completeReminder(reminder.id, range)
+      const completedAt = completed.snapshot.reminders[0]?.completedAt
+      expect(completed.snapshot.reminders[0]?.status).toBe('completed')
+      expect(completedAt).not.toBeNull()
+
+      const reopened = service.reopenReminder(reminder.id, range)
+      expect(reopened.receipt.undoable).toBe(true)
+      expect(reopened.receipt.summary).toBe('Reopened “Water the herbs”.')
+      expect(reopened.snapshot.reminders[0]).toMatchObject({
+        id: reminder.id,
+        status: 'active',
+        completedAt: null
+      })
+
+      const undone = service.undoLastAction(range)
+      expect(undone.receipt.summary).toBe('Undid: reopened a reminder')
+      expect(undone.snapshot.reminders[0]).toMatchObject({
+        id: reminder.id,
+        status: 'completed',
+        completedAt
+      })
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('snoozes a reminder to a new instant, supports undo, and rejects invalid input', () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    const service = new PersistentCalendarService(repository)
+    try {
+      const created = service.saveReminder(reminderForm, range)
+      const reminder = created.snapshot.reminders[0]!
+      const originalDueAtUtc = reminder.dueAtUtc
+      const targetDueAtUtc = '2026-03-10T14:00:00.000Z'
+
+      expect(() => service.snoozeReminder('reminder:missing', targetDueAtUtc, range)).toThrow(
+        /no longer exists/iu
+      )
+      expect(() => service.snoozeReminder(reminder.id, 'not-a-date', range)).toThrow()
+
+      const completed = service.completeReminder(reminder.id, range)
+      expect(completed.snapshot.reminders[0]?.status).toBe('completed')
+
+      const snoozed = service.snoozeReminder(reminder.id, targetDueAtUtc, range)
+      expect(snoozed.receipt.undoable).toBe(true)
+      expect(snoozed.receipt.summary).toBe('Snoozed “Water the herbs”.')
+      expect(snoozed.snapshot.reminders[0]).toMatchObject({
+        id: reminder.id,
+        status: 'active',
+        completedAt: null,
+        dueAtUtc: targetDueAtUtc
+      })
+
+      const undone = service.undoLastAction(range)
+      expect(undone.snapshot.reminders[0]?.status).toBe('completed')
+
+      service.undoLastAction(range)
+      const snoozedFromActive = service.snoozeReminder(reminder.id, targetDueAtUtc, range)
+      expect(snoozedFromActive.snapshot.reminders[0]?.dueAtUtc).toBe(targetDueAtUtc)
+      const undoneActive = service.undoLastAction(range)
+      expect(undoneActive.snapshot.reminders[0]?.dueAtUtc).toBe(originalDueAtUtc)
+    } finally {
+      repository.close()
+    }
+  })
+
   it('creates and restores a portable backup without replacing local data', () => {
     const sourceRepository = new SqliteCalendarRepository(':memory:')
     const targetRepository = new SqliteCalendarRepository(':memory:')

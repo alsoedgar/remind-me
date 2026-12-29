@@ -29,6 +29,8 @@ interface CalendarState {
   deleteEvent: (id: string) => Promise<boolean>
   saveReminder: (form: ReminderForm) => Promise<boolean>
   completeReminder: (id: string) => Promise<boolean>
+  reopenReminder: (id: string) => Promise<boolean>
+  snoozeReminder: (id: string, untilUtc: string) => Promise<boolean>
   deleteReminder: (id: string) => Promise<boolean>
   undo: () => Promise<void>
   updatePreferences: (update: PreferencesUpdate) => Promise<boolean>
@@ -138,6 +140,40 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
     set({ busy: true, error: null })
     try {
       const result = await window.remindMe.completeReminder(id, get().range)
+      set({
+        snapshot: result.snapshot,
+        toast: { message: result.receipt.summary, undoable: result.receipt.undoable },
+        busy: false
+      })
+      return true
+    } catch (error) {
+      set({ error: errorMessage(error), busy: false })
+      return false
+    }
+  },
+
+  reopenReminder: async (id) => {
+    if (get().busy) return false
+    set({ busy: true, error: null })
+    try {
+      const result = await window.remindMe.reopenReminder(id, get().range)
+      set({
+        snapshot: result.snapshot,
+        toast: { message: result.receipt.summary, undoable: result.receipt.undoable },
+        busy: false
+      })
+      return true
+    } catch (error) {
+      set({ error: errorMessage(error), busy: false })
+      return false
+    }
+  },
+
+  snoozeReminder: async (id, untilUtc) => {
+    if (get().busy) return false
+    set({ busy: true, error: null })
+    try {
+      const result = await window.remindMe.snoozeReminder(id, untilUtc, get().range)
       set({
         snapshot: result.snapshot,
         toast: { message: result.receipt.summary, undoable: result.receipt.undoable },

@@ -11,6 +11,7 @@ import {
 } from '../widget-data'
 import { AssistantPanel } from './assistant-panel'
 import type { EditorRequest } from './editors'
+import { SnoozeControls } from './snooze-controls'
 
 type WidgetTab = 'agenda' | 'reminders' | 'assistant'
 
@@ -142,27 +143,56 @@ function GlanceAgendaItem({
 function GlanceReminderItem({
   reminder,
   locale,
-  onOpenReminder
+  timezone,
+  busy,
+  onOpenReminder,
+  onCompleteReminder,
+  onSnoozeReminder
 }: {
   reminder: CalendarSnapshot['reminders'][number]
   locale: string
+  timezone: string
+  busy: boolean
   onOpenReminder: (reminderId: string) => void
+  onCompleteReminder: (reminderId: string) => void
+  onSnoozeReminder: (reminderId: string, untilUtc: string) => void
 }): ReactNode {
+  const overdue = reminder.dueAtUtc !== null && Date.parse(reminder.dueAtUtc) < Date.now()
   return (
-    <button
-      className="glance-agenda-item glance-reminder-item"
-      type="button"
-      onClick={() => onOpenReminder(reminder.id)}
-    >
-      <time>
-        {formatDueDate(reminder.dueAtUtc, reminder.timezone, locale, { includeDate: true })}
-      </time>
-      <span>
-        <strong>{reminder.title}</strong>
-        {reminder.notes ? <small>{reminder.notes}</small> : <small>Reminder</small>}
-      </span>
-      <span aria-hidden="true">›</span>
-    </button>
+    <div className="glance-agenda-item glance-reminder-item" data-overdue={overdue}>
+      <div className="glance-reminder-row">
+        <button
+          className="widget-check-button glance-check-button"
+          type="button"
+          disabled={busy}
+          onClick={() => onCompleteReminder(reminder.id)}
+          aria-label={`Complete ${reminder.title}`}
+        >
+          ✓
+        </button>
+        <button
+          className="glance-reminder-main"
+          type="button"
+          onClick={() => onOpenReminder(reminder.id)}
+        >
+          <span>
+            <strong>{reminder.title}</strong>
+            <small>
+              {overdue ? 'Overdue · ' : ''}
+              {formatDueDate(reminder.dueAtUtc, reminder.timezone, locale, { includeDate: true })}
+            </small>
+          </span>
+          <span aria-hidden="true">›</span>
+        </button>
+      </div>
+      <SnoozeControls
+        reminderTitle={reminder.title}
+        timezone={timezone}
+        busy={busy}
+        compact
+        onSnooze={(untilUtc) => onSnoozeReminder(reminder.id, untilUtc)}
+      />
+    </div>
   )
 }
 
@@ -182,7 +212,8 @@ export function DesktopWidget({
   onQuickAdd,
   onOpenEvent,
   onOpenReminder,
-  onCompleteReminder
+  onCompleteReminder,
+  onSnoozeReminder
 }: {
   snapshot: CalendarSnapshot | null
   loading: boolean
@@ -200,6 +231,7 @@ export function DesktopWidget({
   onOpenEvent: (eventId: string) => void
   onOpenReminder: (reminderId: string) => void
   onCompleteReminder: (reminderId: string) => void
+  onSnoozeReminder: (reminderId: string, untilUtc: string) => void
 }): ReactNode {
   const timezone =
     snapshot?.preferences.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -367,7 +399,11 @@ export function DesktopWidget({
                     key={reminder.id}
                     reminder={reminder}
                     locale={locale}
+                    timezone={timezone}
+                    busy={busy}
                     onOpenReminder={onOpenReminder}
+                    onCompleteReminder={onCompleteReminder}
+                    onSnoozeReminder={onSnoozeReminder}
                   />
                 ))
               ) : tab === 'agenda' ? (
@@ -555,29 +591,38 @@ export function DesktopWidget({
                   data-overdue={overdue}
                   key={reminder.id}
                 >
-                  <button
-                    className="widget-check-button"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onCompleteReminder(reminder.id)}
-                    aria-label={`Complete ${reminder.title}`}
-                  >
-                    ✓
-                  </button>
-                  <button type="button" onClick={() => onOpenReminder(reminder.id)}>
-                    <span>
-                      <strong>{reminder.title}</strong>
-                      <small>
-                        {overdue ? 'Overdue · ' : ''}
-                        {formatDueDate(reminder.dueAtUtc, reminder.timezone, locale, {
-                          includeDate:
-                            reminder.dueAtUtc !== null &&
-                            localParts(reminder.dueAtUtc, reminder.timezone).date !== today
-                        })}
-                      </small>
-                    </span>
-                    <span aria-hidden="true">›</span>
-                  </button>
+                  <div className="widget-reminder-row">
+                    <button
+                      className="widget-check-button"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onCompleteReminder(reminder.id)}
+                      aria-label={`Complete ${reminder.title}`}
+                    >
+                      ✓
+                    </button>
+                    <button type="button" onClick={() => onOpenReminder(reminder.id)}>
+                      <span>
+                        <strong>{reminder.title}</strong>
+                        <small>
+                          {overdue ? 'Overdue · ' : ''}
+                          {formatDueDate(reminder.dueAtUtc, reminder.timezone, locale, {
+                            includeDate:
+                              reminder.dueAtUtc !== null &&
+                              localParts(reminder.dueAtUtc, reminder.timezone).date !== today
+                          })}
+                        </small>
+                      </span>
+                      <span aria-hidden="true">›</span>
+                    </button>
+                  </div>
+                  <SnoozeControls
+                    reminderTitle={reminder.title}
+                    timezone={timezone}
+                    busy={busy}
+                    compact
+                    onSnooze={(untilUtc) => onSnoozeReminder(reminder.id, untilUtc)}
+                  />
                 </div>
               )
             })

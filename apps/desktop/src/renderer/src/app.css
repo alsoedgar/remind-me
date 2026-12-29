@@ -6610,21 +6610,31 @@ button.agenda-item:hover,
 }
 
 .widget-reminder-item {
-  grid-template-columns: auto minmax(0, 1fr);
-  padding: 0.32rem 0.42rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.3rem;
+  padding: 0.36rem 0.46rem;
 }
 
 .widget-reminder-item[data-overdue='true'] {
   background: color-mix(in srgb, var(--color-danger) 6%, var(--color-bg-card));
 }
 
-.widget-reminder-item > button:last-child {
+.widget-reminder-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.45rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.widget-reminder-row > button:last-child {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0.55rem;
   align-items: center;
   min-width: 0;
-  padding: 0.3rem 0.2rem;
+  padding: 0.25rem 0.2rem;
   text-align: left;
   background: transparent;
   border: 0;
@@ -8191,5 +8201,274 @@ button.agenda-item:hover,
   .document-online-review {
     align-items: stretch;
     flex-direction: column;
+  }
+}
+
+.quick-add-group {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.quick-add-group .quick-add {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.quick-add-menu-toggle {
+  padding: 0 0.56rem;
+  color: var(--color-button-text);
+  font-size: 0.72rem;
+  font-weight: 900;
+  background: var(--color-accent);
+  border: var(--border-width) solid var(--color-border);
+  border-left: 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  box-shadow: var(--shadow-offset-sm);
+  transition:
+    transform var(--transition-fast),
+    box-shadow var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.quick-add-menu-toggle:hover {
+  background: var(--color-accent-hover);
+  transform: translate(-1px, -1px);
+}
+
+.quick-add-menu-toggle:active {
+  box-shadow: 1px 1px 0 var(--color-shadow);
+  transform: translate(2px, 2px);
+}
+
+.quick-add-menu {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  right: 0;
+  z-index: 40;
+  display: grid;
+  min-width: 10.5rem;
+  padding: 0.3rem;
+  background: var(--color-bg-secondary);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-offset);
+}
+
+.quick-add-menu button {
+  padding: 0.48rem 0.65rem;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-xs);
+  font-weight: 750;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
+}
+
+.quick-add-menu button:hover {
+  background: color-mix(in srgb, var(--color-accent) 22%, var(--color-bg-card));
+}
+
+.quick-add-bar {
+  display: grid;
+  gap: 0.48rem;
+  padding: var(--space-3);
+  margin-top: var(--space-4);
+  background: var(--color-bg-primary);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.quick-add-bar-compact {
+  padding: 0.55rem 0.65rem;
+  margin-top: 0;
+  margin-bottom: var(--space-3);
+}
+
+.quick-add-bar-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.quick-add-bar-field {
+  min-width: 0;
+}
+
+.quick-add-bar-field input {
+  width: 100%;
+  min-height: 2.3rem;
+  padding: 0.45rem 0.7rem;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-sm);
+  background: var(--color-bg-secondary);
+  border: 2px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.quick-add-bar-compact .quick-add-bar-field input {
+  min-height: 2.05rem;
+  padding: 0.35rem 0.6rem;
+  font-size: var(--font-size-xs);
+}
+
+.quick-add-bar-submit {
+  padding: 0.48rem 0.9rem;
+  font-size: var(--font-size-xs);
+}
+
+.quick-add-bar-submit:disabled {
+  opacity: 0.55;
+  transform: none;
+}
+
+.quick-add-bar-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.quick-add-bar-chips button {
+  padding: 0.22rem 0.55rem;
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: 0.64rem;
+  font-weight: 800;
+  background: var(--color-bg-secondary);
+  border: 1.5px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+  border-radius: 999px;
+}
+
+.quick-add-bar-chips button:hover {
+  color: var(--color-text-primary);
+  border-color: var(--color-border);
+}
+
+.quick-add-bar-chips button[data-active='true'] {
+  color: var(--color-button-text);
+  background: var(--color-accent);
+  border-color: var(--color-border);
+}
+
+.reminder-agenda-body {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.reminder-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.reminder-row[data-completed='true'] .reminder-title-line strong {
+  color: var(--color-text-secondary);
+  text-decoration: line-through;
+}
+
+.complete-button[data-completed='true'] {
+  color: var(--color-button-text);
+  background: var(--color-success);
+}
+
+.complete-button[data-completed='true']:hover:not(:disabled) {
+  background: var(--color-accent);
+}
+
+.snooze-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  align-items: center;
+}
+
+.snooze-controls-compact {
+  padding-left: 2.05rem;
+}
+
+.snooze-chip {
+  padding: 0.16rem 0.42rem;
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: 0.58rem;
+  font-weight: 800;
+  white-space: nowrap;
+  background: var(--color-bg-secondary);
+  border: 1px solid color-mix(in srgb, var(--color-border) 68%, transparent);
+  border-radius: 999px;
+}
+
+.snooze-chip:hover:not(:disabled) {
+  color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-accent) 22%, var(--color-bg-secondary));
+  border-color: var(--color-border);
+}
+
+.snooze-controls-compact .snooze-chip {
+  padding: 0.1rem 0.34rem;
+  font-size: 0.5rem;
+}
+
+.glance-agenda-item.glance-reminder-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.28rem;
+}
+
+.glance-agenda-item.glance-reminder-item[data-overdue='true'] {
+  border-left: 3px solid var(--color-warning);
+}
+
+.glance-reminder-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.42rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.glance-check-button {
+  width: 1.35rem;
+  height: 1.35rem;
+  font-size: 0.65rem;
+}
+
+.glance-reminder-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.32rem;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  color: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+
+.glance-reminder-main > span {
+  display: grid;
+  min-width: 0;
+}
+
+.glance-reminder-item .snooze-controls-compact {
+  padding-left: 1.77rem;
+}
+
+@media (max-width: 820px) {
+  .reminder-row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .reminder-row-actions {
+    grid-column: 2;
+    justify-content: flex-start;
   }
 }

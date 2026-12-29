@@ -105,6 +105,23 @@ const bridge: RemindMeBridge = {
     const response: unknown = await ipcRenderer.invoke(ipcChannels.reminderComplete, request)
     return ipcContracts[ipcChannels.reminderComplete].response.parse(response)
   },
+  reopenReminder: async (id, range) => {
+    const request = ipcContracts[ipcChannels.reminderReopen].request.parse({
+      target: { id },
+      range
+    })
+    const response: unknown = await ipcRenderer.invoke(ipcChannels.reminderReopen, request)
+    return ipcContracts[ipcChannels.reminderReopen].response.parse(response)
+  },
+  snoozeReminder: async (id, untilUtc, range) => {
+    const request = ipcContracts[ipcChannels.reminderSnooze].request.parse({
+      target: { id },
+      untilUtc,
+      range
+    })
+    const response: unknown = await ipcRenderer.invoke(ipcChannels.reminderSnooze, request)
+    return ipcContracts[ipcChannels.reminderSnooze].response.parse(response)
+  },
   deleteReminder: async (id, range) => {
     const request = ipcContracts[ipcChannels.reminderDelete].request.parse({
       target: { id },

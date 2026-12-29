@@ -307,6 +307,22 @@ export function registerCalendarIpcHandlers(dependencies: IpcHandlerDependencies
     return ipcContracts[ipcChannels.reminderComplete].response.parse(response)
   })
 
+  ipcMain.handle(ipcChannels.reminderReopen, (event, payload: unknown) => {
+    validate(event)
+    const request = ipcContracts[ipcChannels.reminderReopen].request.parse(payload)
+    const response = service.reopenReminder(request.target.id, request.range)
+    afterMutation()
+    return ipcContracts[ipcChannels.reminderReopen].response.parse(response)
+  })
+
+  ipcMain.handle(ipcChannels.reminderSnooze, (event, payload: unknown) => {
+    validate(event)
+    const request = ipcContracts[ipcChannels.reminderSnooze].request.parse(payload)
+    const response = service.snoozeReminder(request.target.id, request.untilUtc, request.range)
+    afterMutation()
+    return ipcContracts[ipcChannels.reminderSnooze].response.parse(response)
+  })
+
   ipcMain.handle(ipcChannels.reminderDelete, (event, payload: unknown) => {
     validate(event)
     const request = ipcContracts[ipcChannels.reminderDelete].request.parse(payload)

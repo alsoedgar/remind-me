@@ -32,6 +32,8 @@ import { appearanceFromPreferences, applyAppearanceToDocument } from './theme-ru
 import { useCalendarStore } from './store/calendar-store'
 import { useAssistantStore } from './store/assistant-store'
 import { CalendarCleanup } from './components/calendar-cleanup'
+import { QuickAddBar } from './components/quick-add-bar'
+import { SnoozeControls } from './components/snooze-controls'
 import { useUiStore, type AppRoute } from './store/ui-store'
 import { useVoiceStore } from './store/voice-store'
 import { useWindowStore } from './store/window-store'
@@ -259,6 +261,8 @@ function TodayView({
 }): ReactNode {
   const setRoute = useUiStore((state) => state.setRoute)
   const completeReminder = useCalendarStore((state) => state.completeReminder)
+  const snoozeReminder = useCalendarStore((state) => state.snoozeReminder)
+  const busy = useCalendarStore((state) => state.busy)
   const { preferences } = snapshot
   const today = todayDate(preferences.timezone)
   const events = snapshot.occurrences.filter((occurrence) => occurrence.originalDate === today)
@@ -292,6 +296,12 @@ function TodayView({
               {planCount} {planCount === 1 ? 'plan' : 'plans'}
             </span>
           </div>
+          <QuickAddBar
+            timezone={preferences.timezone}
+            defaultPreset="today"
+            compact
+            placeholder="Quick reminder for today…"
+          />
           {planCount === 0 ? (
             <EmptyAgenda
               onAdd={() => onOpen({ kind: 'event', event: null, date: today, title: null })}
@@ -332,28 +342,39 @@ function TodayView({
                   <button
                     className="complete-button"
                     type="button"
+                    disabled={busy}
                     aria-label={`Complete ${reminder.title}`}
                     onClick={() => void completeReminder(reminder.id)}
                   >
                     ✓
                   </button>
-                  <button
-                    className="agenda-item-main"
-                    type="button"
-                    onClick={() => onOpen({ kind: 'reminder', reminder, date: null, title: null })}
-                  >
-                    <span>
-                      <strong>{reminder.title}</strong>
-                      <small>
-                        {formatDueDate(reminder.dueAtUtc, reminder.timezone, preferences.locale, {
-                          includeDate:
-                            reminder.dueAtUtc !== null &&
-                            localParts(reminder.dueAtUtc, reminder.timezone).date < today
-                        })}
-                      </small>
-                    </span>
-                    <span className="item-kind">reminder</span>
-                  </button>
+                  <div className="reminder-agenda-body">
+                    <button
+                      className="agenda-item-main"
+                      type="button"
+                      onClick={() =>
+                        onOpen({ kind: 'reminder', reminder, date: null, title: null })
+                      }
+                    >
+                      <span>
+                        <strong>{reminder.title}</strong>
+                        <small>
+                          {formatDueDate(reminder.dueAtUtc, reminder.timezone, preferences.locale, {
+                            includeDate:
+                              reminder.dueAtUtc !== null &&
+                              localParts(reminder.dueAtUtc, reminder.timezone).date < today
+                          })}
+                        </small>
+                      </span>
+                      <span className="item-kind">reminder</span>
+                    </button>
+                    <SnoozeControls
+                      reminderTitle={reminder.title}
+                      timezone={preferences.timezone}
+                      busy={busy}
+                      onSnooze={(untilUtc) => void snoozeReminder(reminder.id, untilUtc)}
+                    />
+                  </div>
                 </div>
               ))}
             </div>
@@ -488,6 +509,7 @@ function CalendarView({
           <span className="visually-hidden">Search calendar</span>
           <input
             type="search"
+            data-testid="calendar-search-input"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Search this calendar"
@@ -822,7 +844,7 @@ function CalendarView({
 }
 
 type ReminderFilter =
-  'upcoming' | 'assignments' | 'overdue' | 'completed' | 'recurring' | 'unscheduled'
+  'all' | 'upcoming' | 'assignments' | 'overdue' | 'completed' | 'recurring' | 'unscheduled'
 
 type ReminderSort = 'due-soonest' | 'due-latest' | 'course' | 'title'
 
@@ -875,11 +897,14 @@ function RemindersView({
   snapshot: CalendarSnapshot
   onOpen: (request: EditorRequest) => void
 }): ReactNode {
-  const [filter, setFilter] = useState<ReminderFilter>('upcoming')
+  const [filter, setFilter] = useState<ReminderFilter>('all')
   const [sort, setSort] = useState<ReminderSort>('due-soonest')
   const [course, setCourse] = useState('')
   const [search, setSearch] = useState('')
   const completeReminder = useCalendarStore((state) => state.completeReminder)
+  const reopenReminder = useCalendarStore((state) => state.reopenReminder)
+  const snoozeReminder = useCalendarStore((state) => state.snoozeReminder)
+  const busy = useCalendarStore((state) => state.busy)
   const now = Date.now()
   const query = search.trim().toLocaleLowerCase(snapshot.preferences.locale)
   const courses = useMemo(
@@ -901,6 +926,7 @@ function RemindersView({
       )
         return false
       if (activeCourse && academic.course !== activeCourse) return false
+      if (filter === 'all') return reminder.status === 'active'
       if (filter === 'assignments') return reminder.status === 'active' && academic.isAssignment
       if (filter === 'completed') return reminder.status === 'completed'
       if (filter === 'recurring')
@@ -963,10 +989,22 @@ function RemindersView({
           + New reminder
         </button>
       </div>
+      <QuickAddBar
+        timezone={snapshot.preferences.timezone}
+        defaultPreset={filter === 'unscheduled' ? 'none' : 'today'}
+      />
       <div className="reminder-tools">
         <div className="filter-row" aria-label="Reminder filters">
           {(
-            ['upcoming', 'assignments', 'overdue', 'unscheduled', 'completed', 'recurring'] as const
+            [
+              'all',
+              'upcoming',
+              'assignments',
+              'overdue',
+              'unscheduled',
+              'completed',
+              'recurring'
+            ] as const
           ).map((option) => (
             <button
               type="button"
@@ -974,11 +1012,13 @@ function RemindersView({
               key={option}
               onClick={() => setFilter(option)}
             >
-              {option === 'unscheduled'
-                ? 'No date'
-                : option === 'assignments'
-                  ? 'Assignments'
-                  : `${option[0]?.toUpperCase()}${option.slice(1)}`}
+              {option === 'all'
+                ? 'All active'
+                : option === 'unscheduled'
+                  ? 'No date'
+                  : option === 'assignments'
+                    ? 'Assignments'
+                    : `${option[0]?.toUpperCase()}${option.slice(1)}`}
             </button>
           ))}
         </div>
@@ -1009,6 +1049,7 @@ function RemindersView({
             <span className="visually-hidden">Search reminders</span>
             <input
               type="search"
+              data-testid="reminders-search-input"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search reminders"
@@ -1035,20 +1076,30 @@ function RemindersView({
           {reminders.map((reminder) => {
             const recurrence = recurrenceLabel(reminder.recurrence)
             const academic = academicReminderDetails(reminder)
+            const completed = reminder.status === 'completed'
             const overdue =
               reminder.status === 'active' &&
               reminder.dueAtUtc !== null &&
               Date.parse(reminder.dueAtUtc) < now
             return (
-              <article className="reminder-row" data-overdue={overdue} key={reminder.id}>
+              <article
+                className="reminder-row"
+                data-overdue={overdue}
+                data-completed={completed}
+                key={reminder.id}
+              >
                 <button
                   className="complete-button"
                   type="button"
-                  disabled={reminder.status === 'completed'}
-                  aria-label={`Complete ${reminder.title}`}
-                  onClick={() => void completeReminder(reminder.id)}
+                  disabled={busy}
+                  data-completed={completed}
+                  aria-label={completed ? `Reopen ${reminder.title}` : `Complete ${reminder.title}`}
+                  title={completed ? 'Reopen reminder' : 'Complete reminder'}
+                  onClick={() =>
+                    void (completed ? reopenReminder(reminder.id) : completeReminder(reminder.id))
+                  }
                 >
-                  {reminder.status === 'completed' ? '✓' : ''}
+                  {completed ? '✓' : ''}
                 </button>
                 <button
                   className="reminder-main"
@@ -1071,7 +1122,17 @@ function RemindersView({
                   </span>
                   {reminder.notes ? <small>{reminder.notes}</small> : null}
                 </button>
-                {overdue ? <span className="overdue-chip">overdue</span> : null}
+                <div className="reminder-row-actions">
+                  {reminder.status === 'active' ? (
+                    <SnoozeControls
+                      reminderTitle={reminder.title}
+                      timezone={snapshot.preferences.timezone}
+                      busy={busy}
+                      onSnooze={(untilUtc) => void snoozeReminder(reminder.id, untilUtc)}
+                    />
+                  ) : null}
+                  {overdue ? <span className="overdue-chip">overdue</span> : null}
+                </div>
               </article>
             )
           })}
@@ -2287,6 +2348,7 @@ export function App(): ReactNode {
   const dismissToast = useCalendarStore((state) => state.dismissToast)
   const undo = useCalendarStore((state) => state.undo)
   const completeReminder = useCalendarStore((state) => state.completeReminder)
+  const snoozeReminder = useCalendarStore((state) => state.snoozeReminder)
   const calendarBusy = useCalendarStore((state) => state.busy)
   const windowState = useWindowStore((state) => state.state)
   const windowBusy = useWindowStore((state) => state.busy)
@@ -2299,6 +2361,9 @@ export function App(): ReactNode {
   const [repeatDayDate, setRepeatDayDate] = useState<string | null>(null)
   const [documentPlannerOpen, setDocumentPlannerOpen] = useState(false)
   const [assistantMounted, setAssistantMounted] = useState(assistantOpen)
+  const [quickAddMenuOpen, setQuickAddMenuOpen] = useState(false)
+  const quickAddGroupRef = useRef<HTMLDivElement | null>(null)
+  const pendingSearchFocusRef = useRef(false)
 
   useEffect(() => {
     void initialize()
@@ -2339,6 +2404,128 @@ export function App(): ReactNode {
     const timeout = window.setTimeout(() => setAssistantMounted(false), reduceMotion ? 0 : 220)
     return () => window.clearTimeout(timeout)
   }, [assistantMounted, assistantOpen, snapshot?.preferences.reduceMotion])
+
+  useEffect(() => {
+    if (!quickAddMenuOpen) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (!quickAddGroupRef.current?.contains(event.target as Node)) {
+        setQuickAddMenuOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setQuickAddMenuOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [quickAddMenuOpen])
+
+  useEffect(() => {
+    if (!pendingSearchFocusRef.current || (route !== 'reminders' && route !== 'calendar')) return
+    pendingSearchFocusRef.current = false
+    const frame = window.requestAnimationFrame(() => {
+      const selector =
+        route === 'calendar'
+          ? '[data-testid="calendar-search-input"]'
+          : '[data-testid="reminders-search-input"]'
+      const input = document.querySelector<HTMLInputElement>(selector)
+      input?.focus()
+      input?.select()
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [route])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (
+        editor ||
+        repeatDayDate ||
+        documentPlannerOpen ||
+        document.querySelector('[role="dialog"]')
+      ) {
+        return
+      }
+
+      const key = event.key.toLowerCase()
+      if (key === 'z' && !event.shiftKey) {
+        if (snapshot?.canUndo && !calendarBusy) {
+          event.preventDefault()
+          void undo()
+        }
+        return
+      }
+
+      if (windowState?.mode === 'widget' || windowState?.mode === 'glance') return
+      if (event.shiftKey) return
+
+      if (key === 'n') {
+        event.preventDefault()
+        setQuickAddMenuOpen(false)
+        setEditor(
+          route === 'calendar'
+            ? { kind: 'event', event: null, date: null, title: null }
+            : { kind: 'reminder', reminder: null, date: null, title: null }
+        )
+        return
+      }
+
+      if (key === 'k' || key === 'f') {
+        event.preventDefault()
+        if (route === 'calendar' || route === 'reminders') {
+          const selector =
+            route === 'calendar'
+              ? '[data-testid="calendar-search-input"]'
+              : '[data-testid="reminders-search-input"]'
+          const input = document.querySelector<HTMLInputElement>(selector)
+          input?.focus()
+          input?.select()
+        } else {
+          pendingSearchFocusRef.current = true
+          setRoute('reminders')
+        }
+        return
+      }
+
+      const shortcutRoutes: Record<string, AppRoute> = {
+        '1': 'today',
+        '2': 'calendar',
+        '3': 'reminders',
+        '4': 'settings'
+      }
+      const nextRoute = shortcutRoutes[key]
+      if (nextRoute) {
+        event.preventDefault()
+        setRoute(nextRoute)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    calendarBusy,
+    documentPlannerOpen,
+    editor,
+    repeatDayDate,
+    route,
+    setRoute,
+    snapshot?.canUndo,
+    undo,
+    windowState?.mode
+  ])
 
   const timezone =
     snapshot?.preferences.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -2427,6 +2614,7 @@ export function App(): ReactNode {
               void openWidgetEditor({ kind: 'reminder', reminder, date: null, title: null })
           }}
           onCompleteReminder={(reminderId) => void completeReminder(reminderId)}
+          onSnoozeReminder={(reminderId, untilUtc) => void snoozeReminder(reminderId, untilUtc)}
         />
         {toastNode}
       </div>
@@ -2486,13 +2674,52 @@ export function App(): ReactNode {
             >
               Mini view
             </button>
-            <button
-              className="quick-add"
-              type="button"
-              onClick={() => setEditor({ kind: 'event', event: null, date: null, title: null })}
-            >
-              + Quick add
-            </button>
+            <div className="quick-add-group" ref={quickAddGroupRef}>
+              <button
+                className="quick-add"
+                type="button"
+                onClick={() => {
+                  setQuickAddMenuOpen(false)
+                  setEditor({ kind: 'event', event: null, date: null, title: null })
+                }}
+              >
+                + Quick add
+              </button>
+              <button
+                className="quick-add-menu-toggle"
+                type="button"
+                aria-label="Choose item type to add"
+                aria-haspopup="menu"
+                aria-expanded={quickAddMenuOpen}
+                onClick={() => setQuickAddMenuOpen((open) => !open)}
+              >
+                ▾
+              </button>
+              {quickAddMenuOpen ? (
+                <div className="quick-add-menu" role="menu" aria-label="Quick add">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setQuickAddMenuOpen(false)
+                      setEditor({ kind: 'event', event: null, date: null, title: null })
+                    }}
+                  >
+                    New event
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setQuickAddMenuOpen(false)
+                      setEditor({ kind: 'reminder', reminder: null, date: null, title: null })
+                    }}
+                  >
+                    New reminder
+                  </button>
+                </div>
+              ) : null}
+            </div>
           </div>
         </header>
         {error ? (
