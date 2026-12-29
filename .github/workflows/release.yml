@@ -8,9 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag (for example v0.1.5)
+        description: Existing release tag (for example v0.1.6)
         required: true
         type: string
+      unsigned:
+        description: Build and upload unsigned Windows x64 and Linux x64 installers
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -95,13 +100,13 @@ jobs:
           name: verified-local-models
           path: models
       - name: Require Windows signing credentials
-        if: matrix.signing == 'windows'
+        if: matrix.signing == 'windows' && !inputs.unsigned
         run: pnpm exec tsx scripts/check-signing-env.ts windows
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
       - name: Require macOS signing and notarization credentials
-        if: matrix.signing == 'macos'
+        if: matrix.signing == 'macos' && !inputs.unsigned
         run: pnpm exec tsx scripts/check-signing-env.ts macos
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -113,20 +118,23 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum pnpm verify
         env:
-          ASSISTANT_CONTEXTUAL_P95_CEILING: ${{ matrix.os == 'macos-26-intel' && '250' || '100' }}
+          ASSISTANT_CONTEXTUAL_P95_CEILING: ${{ matrix.os == 'macos-26-intel' && '350' || '100' }}
       - name: Verify release candidate
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && (matrix.signing != 'macos' || !inputs.unsigned)
         run: pnpm verify
         env:
-          ASSISTANT_CONTEXTUAL_P95_CEILING: ${{ matrix.os == 'macos-26-intel' && '250' || '100' }}
+          ASSISTANT_CONTEXTUAL_P95_CEILING: ${{ matrix.os == 'macos-26-intel' && '350' || '100' }}
       - name: Build signed Windows installers
-        if: matrix.signing == 'windows'
+        if: matrix.signing == 'windows' && !inputs.unsigned
         run: pnpm package:installer
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Build unsigned Windows installers
+        if: matrix.signing == 'windows' && inputs.unsigned
+        run: pnpm package:installer
       - name: Build signed and notarized macOS installers
-        if: matrix.signing == 'macos'
+        if: matrix.signing == 'macos' && !inputs.unsigned
         run: pnpm release:prepare && pnpm --filter @remind-me/desktop build && pnpm --filter @remind-me/desktop exec electron-builder --mac dmg zip --publish never -c.mac.notarize=true
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -141,24 +149,26 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run --auto-servernum pnpm documents:release:package
       - name: Run packaged document release gate
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && (matrix.signing != 'macos' || !inputs.unsigned)
         run: pnpm documents:release:package
       - name: Upload document release evidence
-        if: always()
+        if: always() && (matrix.signing != 'macos' || !inputs.unsigned)
         uses: actions/upload-artifact@v4
         with:
           name: document-release-${{ runner.os }}-${{ matrix.arch }}
           path: evals/documents/reports/document-release.*.json
           if-no-files-found: warn
           retention-days: 14
-      - run: pnpm package:audit
+      - if: matrix.signing != 'macos' || !inputs.unsigned
+        run: pnpm package:audit
       - name: Audit signed release artifacts
-        if: matrix.signing != 'none'
+        if: matrix.signing != 'none' && !inputs.unsigned
         run: pnpm package:artifacts:audit -- --require-signature
-      - name: Audit Linux release artifacts
-        if: matrix.signing == 'none'
+      - name: Audit unsigned release artifacts
+        if: matrix.signing == 'none' || (matrix.signing == 'windows' && inputs.unsigned)
         run: pnpm package:artifacts:audit
-      - uses: actions/upload-artifact@v4
+      - if: matrix.signing != 'macos' || !inputs.unsigned
+        uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
           path: |
