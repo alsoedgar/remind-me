@@ -31,6 +31,7 @@ import { appearanceFromPreferences, applyAppearanceToDocument } from './theme-ru
 import { useCalendarStore } from './store/calendar-store'
 import { useAssistantStore } from './store/assistant-store'
 import { CalendarCleanup } from './components/calendar-cleanup'
+import { BulkSelectBar } from './components/bulk-select-bar'
 import { useUiStore, type AppRoute } from './store/ui-store'
 import { useVoiceStore } from './store/voice-store'
 import { useWindowStore } from './store/window-store'
@@ -152,6 +153,33 @@ function Icon({ children }: { children: ReactNode }): ReactNode {
   )
 }
 
+function DeleteIconButton({
+  label,
+  title = label,
+  disabled = false,
+  onClick
+}: {
+  label: string
+  title?: string
+  disabled?: boolean
+  onClick: () => void
+}): ReactNode {
+  return (
+    <button
+      className="inline-delete-button"
+      type="button"
+      aria-label={label}
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3" />
+      </svg>
+    </button>
+  )
+}
+
 function Navigation({
   snapshot,
   onEnterWidget
@@ -258,6 +286,10 @@ function TodayView({
 }): ReactNode {
   const setRoute = useUiStore((state) => state.setRoute)
   const completeReminder = useCalendarStore((state) => state.completeReminder)
+  const deleteEvent = useCalendarStore((state) => state.deleteEvent)
+  const deleteEventOccurrence = useCalendarStore((state) => state.deleteEventOccurrence)
+  const deleteReminder = useCalendarStore((state) => state.deleteReminder)
+  const busy = useCalendarStore((state) => state.busy)
   const { preferences } = snapshot
   const today = todayDate(preferences.timezone)
   const events = snapshot.occurrences.filter((occurrence) => occurrence.originalDate === today)
@@ -302,28 +334,52 @@ function TodayView({
                   (candidate) => candidate.id === occurrence.eventId
                 )
                 return (
-                  <button
-                    className="agenda-item"
-                    key={occurrence.occurrenceId}
-                    type="button"
-                    onClick={() => {
-                      if (event) onOpen({ kind: 'event', event, date: null, title: null })
-                    }}
-                  >
-                    <span className="agenda-time">
-                      {formatEventTime(
-                        occurrence.startUtc,
-                        occurrence.timezone,
-                        preferences.locale,
-                        occurrence.allDay
-                      )}
-                    </span>
-                    <span>
-                      <strong>{occurrence.title}</strong>
-                      <small>{occurrence.location || 'Event'}</small>
-                    </span>
-                    <span className="item-kind">event</span>
-                  </button>
+                  <div className="agenda-item agenda-event-row" key={occurrence.occurrenceId}>
+                    <button
+                      className="agenda-event-main"
+                      type="button"
+                      onClick={() => {
+                        if (event)
+                          onOpen({
+                            kind: 'event',
+                            event,
+                            date: occurrence.originalDate,
+                            title: null,
+                            occurrenceStartUtc: occurrence.startUtc
+                          })
+                      }}
+                    >
+                      <span className="agenda-time">
+                        {formatEventTime(
+                          occurrence.startUtc,
+                          occurrence.timezone,
+                          preferences.locale,
+                          occurrence.allDay
+                        )}
+                      </span>
+                      <span>
+                        <strong>{occurrence.title}</strong>
+                        <small>{occurrence.location || 'Event'}</small>
+                      </span>
+                      <span className="item-kind">event</span>
+                    </button>
+                    {event ? (
+                      <DeleteIconButton
+                        label={
+                          event.recurrence
+                            ? `Delete ${occurrence.title} on ${occurrence.originalDate}`
+                            : `Delete ${occurrence.title}`
+                        }
+                        title={event.recurrence ? 'Delete this date' : 'Delete event'}
+                        disabled={busy}
+                        onClick={() =>
+                          void (event.recurrence
+                            ? deleteEventOccurrence(event.id, occurrence.startUtc)
+                            : deleteEvent(event.id))
+                        }
+                      />
+                    ) : null}
+                  </div>
                 )
               })}
               {reminders.map((reminder) => (
@@ -353,6 +409,12 @@ function TodayView({
                     </span>
                     <span className="item-kind">reminder</span>
                   </button>
+                  <DeleteIconButton
+                    label={`Delete ${reminder.title}`}
+                    title="Delete reminder"
+                    disabled={busy}
+                    onClick={() => void deleteReminder(reminder.id)}
+                  />
                 </div>
               ))}
             </div>
@@ -418,8 +480,15 @@ function CalendarView({
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [cleanupDate, setCleanupDate] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [selectingAgenda, setSelectingAgenda] = useState(false)
+  const [selectedAgendaIds, setSelectedAgendaIds] = useState<Set<string>>(() => new Set())
   const dayAgendaRef = useRef<HTMLElement | null>(null)
   const loadFor = useCalendarStore((state) => state.loadFor)
+  const deleteEvent = useCalendarStore((state) => state.deleteEvent)
+  const deleteEventOccurrence = useCalendarStore((state) => state.deleteEventOccurrence)
+  const deleteReminder = useCalendarStore((state) => state.deleteReminder)
+  const deleteEntities = useCalendarStore((state) => state.deleteEntities)
+  const busy = useCalendarStore((state) => state.busy)
   const preferences = snapshot.preferences
   const cells = useMemo(
     () => monthCells(anchor, preferences.weekStartsOn, preferences.timezone),
@@ -456,6 +525,11 @@ function CalendarView({
   const selectedReminderCount = selectedAgenda.length - selectedEventCount
 
   useEffect(() => {
+    setSelectingAgenda(false)
+    setSelectedAgendaIds(new Set())
+  }, [selectedDate])
+
+  useEffect(() => {
     const agenda = dayAgendaRef.current
     if (!selectedDate || !agenda || window.matchMedia('(min-width: 1280px)').matches) return
     const frame = window.requestAnimationFrame(() => {
@@ -467,6 +541,31 @@ function CalendarView({
     })
     return () => window.cancelAnimationFrame(frame)
   }, [preferences.reduceMotion, selectedDate])
+
+  const agendaEventIds = [
+    ...new Set(
+      selectedAgenda.filter((item) => item.kind === 'event').map((item) => item.occurrence.eventId)
+    )
+  ]
+  const agendaReminderIds = [
+    ...new Set(
+      selectedAgenda.filter((item) => item.kind === 'reminder').map((item) => item.reminder.id)
+    )
+  ]
+  const agendaAllIds = [...agendaEventIds, ...agendaReminderIds]
+  const visibleSelectedEventIds = agendaEventIds.filter((id) => selectedAgendaIds.has(id))
+  const visibleSelectedReminderIds = agendaReminderIds.filter((id) => selectedAgendaIds.has(id))
+  const visibleSelectedAgendaCount =
+    visibleSelectedEventIds.length + visibleSelectedReminderIds.length
+
+  function toggleAgendaItem(id: string): void {
+    setSelectedAgendaIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   function moveMonth(change: number): void {
     const next = new Date(anchor.getFullYear(), anchor.getMonth() + change, 1)
@@ -630,7 +729,14 @@ function CalendarView({
                           key={occurrence.occurrenceId}
                           title={`${occurrence.title}${occurrence.location ? ` · ${occurrence.location}` : ''}`}
                           onClick={() => {
-                            if (event) onOpen({ kind: 'event', event, date: null, title: null })
+                            if (event)
+                              onOpen({
+                                kind: 'event',
+                                event,
+                                date: occurrence.originalDate,
+                                title: null,
+                                occurrenceStartUtc: occurrence.startUtc
+                              })
                           }}
                         >
                           <span>
@@ -723,16 +829,52 @@ function CalendarView({
                   ↻ Repeat day
                 </button>
               ) : null}
-              {selectedAgenda.length > 0 && (
-                <button
-                  className="secondary-button"
-                  type="button"
-                  onClick={() => setCleanupDate(selectedDate)}
-                >
-                  Clear day…
-                </button>
-              )}
+              {selectedAgenda.length > 0 ? (
+                <>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    aria-pressed={selectingAgenda}
+                    onClick={() => {
+                      setSelectingAgenda((current) => !current)
+                      setSelectedAgendaIds(new Set())
+                    }}
+                  >
+                    {selectingAgenda ? 'Done' : 'Select'}
+                  </button>
+                  <button
+                    className="secondary-button"
+                    type="button"
+                    onClick={() => setCleanupDate(selectedDate)}
+                  >
+                    Clear day…
+                  </button>
+                </>
+              ) : null}
             </div>
+            {selectingAgenda && selectedAgenda.length > 0 ? (
+              <BulkSelectBar
+                selectedCount={visibleSelectedAgendaCount}
+                totalCount={agendaAllIds.length}
+                busy={busy}
+                onSelectAll={() => setSelectedAgendaIds(new Set(agendaAllIds))}
+                onClear={() => setSelectedAgendaIds(new Set())}
+                onDelete={() => {
+                  void deleteEntities(visibleSelectedEventIds, visibleSelectedReminderIds).then(
+                    (deleted) => {
+                      if (deleted) {
+                        setSelectedAgendaIds(new Set())
+                        setSelectingAgenda(false)
+                      }
+                    }
+                  )
+                }}
+                onDone={() => {
+                  setSelectingAgenda(false)
+                  setSelectedAgendaIds(new Set())
+                }}
+              />
+            ) : null}
             <div className="calendar-agenda-list" aria-live="polite">
               {selectedAgenda.length ? (
                 selectedAgenda.map((item) => {
@@ -742,67 +884,140 @@ function CalendarView({
                       (candidate) => candidate.id === occurrence.eventId
                     )
                     const repeat = recurrenceLabel(event?.recurrence ?? null)
+                    const selected = selectedAgendaIds.has(occurrence.eventId)
                     return (
-                      <button
-                        className="calendar-agenda-item"
-                        type="button"
+                      <div
+                        className="calendar-agenda-row"
+                        data-selecting={selectingAgenda}
                         key={item.id}
-                        onClick={() => {
-                          if (event) onOpen({ kind: 'event', event, date: null, title: null })
-                        }}
                       >
-                        <time>
-                          {formatEventTime(
-                            occurrence.startUtc,
-                            occurrence.timezone,
-                            preferences.locale,
-                            occurrence.allDay
-                          )}
-                          {!occurrence.allDay
-                            ? `–${formatEventTime(
-                                occurrence.endUtc,
-                                occurrence.timezone,
-                                preferences.locale,
-                                false
-                              )}`
-                            : ''}
-                        </time>
-                        <span>
-                          <strong>{occurrence.title}</strong>
-                          {occurrence.location || occurrence.description || repeat ? (
-                            <small>
-                              {[occurrence.location, occurrence.description, repeat]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </small>
-                          ) : null}
-                        </span>
-                        <i>event</i>
-                      </button>
+                        {selectingAgenda ? (
+                          <input
+                            className="bulk-select-checkbox"
+                            type="checkbox"
+                            checked={selected}
+                            aria-label={
+                              event?.recurrence
+                                ? `Select ${occurrence.title} (series)`
+                                : `Select ${occurrence.title}`
+                            }
+                            onChange={() => toggleAgendaItem(occurrence.eventId)}
+                          />
+                        ) : null}
+                        <button
+                          className="calendar-agenda-item"
+                          type="button"
+                          onClick={() => {
+                            if (selectingAgenda) {
+                              toggleAgendaItem(occurrence.eventId)
+                              return
+                            }
+                            if (event)
+                              onOpen({
+                                kind: 'event',
+                                event,
+                                date: occurrence.originalDate,
+                                title: null,
+                                occurrenceStartUtc: occurrence.startUtc
+                              })
+                          }}
+                        >
+                          <time>
+                            {formatEventTime(
+                              occurrence.startUtc,
+                              occurrence.timezone,
+                              preferences.locale,
+                              occurrence.allDay
+                            )}
+                            {!occurrence.allDay
+                              ? `–${formatEventTime(
+                                  occurrence.endUtc,
+                                  occurrence.timezone,
+                                  preferences.locale,
+                                  false
+                                )}`
+                              : ''}
+                          </time>
+                          <span>
+                            <strong>{occurrence.title}</strong>
+                            {occurrence.location || occurrence.description || repeat ? (
+                              <small>
+                                {[occurrence.location, occurrence.description, repeat]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </small>
+                            ) : null}
+                          </span>
+                          <i>{selectingAgenda && event?.recurrence ? 'series' : 'event'}</i>
+                        </button>
+                        {!selectingAgenda && event ? (
+                          <DeleteIconButton
+                            label={
+                              event.recurrence
+                                ? `Delete ${occurrence.title} on ${occurrence.originalDate}`
+                                : `Delete ${occurrence.title}`
+                            }
+                            title={event.recurrence ? 'Delete this date' : 'Delete event'}
+                            disabled={busy}
+                            onClick={() =>
+                              void (event.recurrence
+                                ? deleteEventOccurrence(event.id, occurrence.startUtc)
+                                : deleteEvent(event.id))
+                            }
+                          />
+                        ) : null}
+                      </div>
                     )
                   }
                   const reminder = snapshot.reminders.find(
                     (candidate) => candidate.id === item.reminder.id
                   )
                   if (!reminder) return null
+                  const selected = selectedAgendaIds.has(reminder.id)
                   return (
-                    <button
-                      className="calendar-agenda-item calendar-agenda-reminder"
-                      type="button"
+                    <div
+                      className="calendar-agenda-row"
+                      data-selecting={selectingAgenda}
                       key={item.id}
-                      onClick={() =>
-                        onOpen({ kind: 'reminder', reminder, date: null, title: null })
-                      }
                     >
-                      <time>
-                        {formatDueDate(reminder.dueAtUtc, reminder.timezone, preferences.locale)}
-                      </time>
-                      <span>
-                        <strong>{reminder.title}</strong>
-                        {reminder.notes ? <small>{reminder.notes}</small> : null}
-                      </span>
-                      <i>reminder</i>
-                    </button>
+                      {selectingAgenda ? (
+                        <input
+                          className="bulk-select-checkbox"
+                          type="checkbox"
+                          checked={selected}
+                          aria-label={`Select ${reminder.title}`}
+                          onChange={() => toggleAgendaItem(reminder.id)}
+                        />
+                      ) : null}
+                      <button
+                        className="calendar-agenda-item calendar-agenda-reminder"
+                        type="button"
+                        onClick={() => {
+                          if (selectingAgenda) {
+                            toggleAgendaItem(reminder.id)
+                            return
+                          }
+                          onOpen({ kind: 'reminder', reminder, date: null, title: null })
+                        }}
+                      >
+                        <time>
+                          {formatDueDate(reminder.dueAtUtc, reminder.timezone, preferences.locale)}
+                        </time>
+                        <span>
+                          <strong>{reminder.title}</strong>
+                          {reminder.notes ? <small>{reminder.notes}</small> : null}
+                        </span>
+                        <i>reminder</i>
+                      </button>
+                      {!selectingAgenda ? (
+                        <DeleteIconButton
+                          label={`Delete ${reminder.title}`}
+                          title="Delete reminder"
+                          disabled={busy}
+                          onClick={() => void deleteReminder(reminder.id)}
+                        />
+                      ) : null}
+                    </div>
                   )
                 })
               ) : (
@@ -878,7 +1093,13 @@ function RemindersView({
   const [sort, setSort] = useState<ReminderSort>('due-soonest')
   const [course, setCourse] = useState('')
   const [search, setSearch] = useState('')
+  const [cleanupOpen, setCleanupOpen] = useState(false)
+  const [selecting, setSelecting] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const completeReminder = useCalendarStore((state) => state.completeReminder)
+  const deleteReminder = useCalendarStore((state) => state.deleteReminder)
+  const deleteEntities = useCalendarStore((state) => state.deleteEntities)
+  const busy = useCalendarStore((state) => state.busy)
   const now = Date.now()
   const query = search.trim().toLocaleLowerCase(snapshot.preferences.locale)
   const courses = useMemo(
@@ -889,6 +1110,9 @@ function RemindersView({
     [snapshot.preferences.locale, snapshot.reminders]
   )
   const activeCourse = courses.includes(course) ? course : ''
+  const completedClearableIds = snapshot.reminders
+    .filter((reminder) => reminder.status === 'completed' && !reminder.recurrence)
+    .map((reminder) => reminder.id)
   const reminders = snapshot.reminders
     .filter((reminder) => {
       const academic = academicReminderDetails(reminder)
@@ -947,6 +1171,22 @@ function RemindersView({
       return compareReminderText(left.title, right.title, snapshot.preferences.locale)
     })
 
+  useEffect(() => {
+    setSelectedIds(new Set())
+  }, [activeCourse, filter, query])
+
+  const visibleIds = reminders.map((reminder) => reminder.id)
+  const visibleSelectedIds = visibleIds.filter((id) => selectedIds.has(id))
+
+  function toggleSelected(id: string): void {
+    setSelectedIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   return (
     <section className="paper-card reminders-card" aria-labelledby="reminders-heading">
       <div className="card-heading-row">
@@ -954,14 +1194,61 @@ function RemindersView({
           <p className="eyebrow">Reminders</p>
           <h2 id="reminders-heading">Small promises, kept close</h2>
         </div>
-        <button
-          className="retro-button"
-          type="button"
-          onClick={() => onOpen({ kind: 'reminder', reminder: null, date: null, title: null })}
-        >
-          + New reminder
-        </button>
+        <div className="reminders-heading-actions">
+          {completedClearableIds.length > 0 ? (
+            <button
+              className="secondary-button"
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void deleteEntities(
+                  [],
+                  completedClearableIds,
+                  `Cleared ${completedClearableIds.length} completed reminder${completedClearableIds.length === 1 ? '' : 's'}.`
+                )
+              }
+            >
+              Clear completed ({completedClearableIds.length})
+            </button>
+          ) : null}
+          <button
+            className="secondary-button"
+            type="button"
+            aria-expanded={cleanupOpen}
+            onClick={() => setCleanupOpen((current) => !current)}
+          >
+            Clean up
+          </button>
+          {reminders.length > 0 || selecting ? (
+            <button
+              className="secondary-button"
+              type="button"
+              aria-pressed={selecting}
+              onClick={() => {
+                setSelecting((current) => !current)
+                setSelectedIds(new Set())
+              }}
+            >
+              {selecting ? 'Done' : 'Select'}
+            </button>
+          ) : null}
+          <button
+            className="retro-button"
+            type="button"
+            onClick={() => onOpen({ kind: 'reminder', reminder: null, date: null, title: null })}
+          >
+            + New reminder
+          </button>
+        </div>
       </div>
+      {cleanupOpen ? (
+        <CalendarCleanup
+          initialDate={todayDate(snapshot.preferences.timezone)}
+          initialPeriod={filter === 'completed' ? 'completed' : 'past'}
+          initialScope="reminders"
+          onClose={() => setCleanupOpen(false)}
+        />
+      ) : null}
       <div className="reminder-tools">
         <div className="filter-row" aria-label="Reminder filters">
           {(
@@ -1021,6 +1308,27 @@ function RemindersView({
           ahead.
         </p>
       ) : null}
+      {selecting && reminders.length > 0 ? (
+        <BulkSelectBar
+          selectedCount={visibleSelectedIds.length}
+          totalCount={visibleIds.length}
+          busy={busy}
+          onSelectAll={() => setSelectedIds(new Set(visibleIds))}
+          onClear={() => setSelectedIds(new Set())}
+          onDelete={() => {
+            void deleteEntities([], visibleSelectedIds).then((deleted) => {
+              if (deleted) {
+                setSelectedIds(new Set())
+                setSelecting(false)
+              }
+            })
+          }}
+          onDone={() => {
+            setSelecting(false)
+            setSelectedIds(new Set())
+          }}
+        />
+      ) : null}
       {reminders.length === 0 ? (
         <div className="empty-list">
           <span className="check-circle" aria-hidden="true">
@@ -1038,21 +1346,43 @@ function RemindersView({
               reminder.status === 'active' &&
               reminder.dueAtUtc !== null &&
               Date.parse(reminder.dueAtUtc) < now
+            const selected = selectedIds.has(reminder.id)
             return (
-              <article className="reminder-row" data-overdue={overdue} key={reminder.id}>
-                <button
-                  className="complete-button"
-                  type="button"
-                  disabled={reminder.status === 'completed'}
-                  aria-label={`Complete ${reminder.title}`}
-                  onClick={() => void completeReminder(reminder.id)}
-                >
-                  {reminder.status === 'completed' ? '✓' : ''}
-                </button>
+              <article
+                className="reminder-row"
+                data-overdue={overdue}
+                data-selecting={selecting}
+                key={reminder.id}
+              >
+                {selecting ? (
+                  <input
+                    className="bulk-select-checkbox"
+                    type="checkbox"
+                    checked={selected}
+                    aria-label={`Select ${reminder.title}`}
+                    onChange={() => toggleSelected(reminder.id)}
+                  />
+                ) : (
+                  <button
+                    className="complete-button"
+                    type="button"
+                    disabled={reminder.status === 'completed'}
+                    aria-label={`Complete ${reminder.title}`}
+                    onClick={() => void completeReminder(reminder.id)}
+                  >
+                    {reminder.status === 'completed' ? '✓' : ''}
+                  </button>
+                )}
                 <button
                   className="reminder-main"
                   type="button"
-                  onClick={() => onOpen({ kind: 'reminder', reminder, date: null, title: null })}
+                  onClick={() => {
+                    if (selecting) {
+                      toggleSelected(reminder.id)
+                      return
+                    }
+                    onOpen({ kind: 'reminder', reminder, date: null, title: null })
+                  }}
                 >
                   <span className="reminder-title-line">
                     <strong>{reminder.title}</strong>
@@ -1070,7 +1400,17 @@ function RemindersView({
                   </span>
                   {reminder.notes ? <small>{reminder.notes}</small> : null}
                 </button>
-                {overdue ? <span className="overdue-chip">overdue</span> : null}
+                <div className="reminder-row-end">
+                  {overdue ? <span className="overdue-chip">overdue</span> : null}
+                  {!selecting ? (
+                    <DeleteIconButton
+                      label={`Delete ${reminder.title}`}
+                      title="Delete reminder"
+                      disabled={busy}
+                      onClick={() => void deleteReminder(reminder.id)}
+                    />
+                  ) : null}
+                </div>
               </article>
             )
           })}

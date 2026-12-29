@@ -19,6 +19,7 @@ export type EditorRequest =
       event: EventEntity | null
       date: string | null
       title: string | null
+      occurrenceStartUtc?: string | null
       draft?: EventForm
     }
   | {
@@ -493,18 +494,21 @@ function EventEditor({
   event,
   date,
   title,
+  occurrenceStartUtc,
   draft,
   onClose
 }: {
   event: EventEntity | null
   date: string | null
   title: string | null
+  occurrenceStartUtc?: string | null
   draft: EventForm | undefined
   onClose: () => void
 }): ReactNode {
   const snapshot = useCalendarStore((state) => state.snapshot)
   const saveEvent = useCalendarStore((state) => state.saveEvent)
   const deleteEvent = useCalendarStore((state) => state.deleteEvent)
+  const deleteEventOccurrence = useCalendarStore((state) => state.deleteEventOccurrence)
   const busy = useCalendarStore((state) => state.busy)
   const fallbackDate = date ?? todayDate(snapshot?.preferences.timezone ?? 'UTC')
   const [form, setForm] = useState<EventForm>(() =>
@@ -528,6 +532,7 @@ function EventEditor({
           }
   )
   const [duplicating, setDuplicating] = useState(false)
+  const [confirmingSeriesDelete, setConfirmingSeriesDelete] = useState(false)
   const [availability, setAvailability] = useState<{
     free: boolean
     summary: string
@@ -704,31 +709,81 @@ function EventEditor({
         <footer className="dialog-actions">
           {event && !duplicating ? (
             <div className="editor-leading-actions">
-              <button
-                className="danger-button"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  if (window.confirm(`Delete “${event.title}”?`)) {
+              {event.recurrence && occurrenceStartUtc ? (
+                <button
+                  className="danger-button"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    void deleteEventOccurrence(event.id, occurrenceStartUtc).then((deleted) => {
+                      if (deleted) onClose()
+                    })
+                  }}
+                >
+                  Delete this date
+                </button>
+              ) : null}
+              {event.recurrence ? (
+                confirmingSeriesDelete ? (
+                  <>
+                    <button
+                      className="danger-button"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        void deleteEvent(event.id).then((deleted) => {
+                          if (deleted) onClose()
+                        })
+                      }}
+                    >
+                      Confirm delete series
+                    </button>
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmingSeriesDelete(false)}
+                    >
+                      Keep
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="danger-button"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => setConfirmingSeriesDelete(true)}
+                  >
+                    Delete series
+                  </button>
+                )
+              ) : (
+                <button
+                  className="danger-button"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
                     void deleteEvent(event.id).then((deleted) => {
                       if (deleted) onClose()
                     })
-                  }
-                }}
-              >
-                Delete
-              </button>
-              <button
-                className="secondary-button"
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setForm({ ...form, id: null })
-                  setDuplicating(true)
-                }}
-              >
-                Duplicate
-              </button>
+                  }}
+                >
+                  Delete
+                </button>
+              )}
+              {!confirmingSeriesDelete ? (
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setForm({ ...form, id: null })
+                    setDuplicating(true)
+                  }}
+                >
+                  Duplicate
+                </button>
+              ) : null}
             </div>
           ) : (
             <span />
@@ -879,11 +934,9 @@ function ReminderEditor({
               type="button"
               disabled={busy}
               onClick={() => {
-                if (window.confirm(`Delete “${reminder.title}”?`)) {
-                  void deleteReminder(reminder.id).then((deleted) => {
-                    if (deleted) onClose()
-                  })
-                }
+                void deleteReminder(reminder.id).then((deleted) => {
+                  if (deleted) onClose()
+                })
               }}
             >
               Delete
@@ -917,6 +970,7 @@ export function EditorDialog({
       event={request.event}
       date={request.date}
       title={request.title}
+      occurrenceStartUtc={request.occurrenceStartUtc ?? null}
       draft={request.draft}
       onClose={onClose}
     />

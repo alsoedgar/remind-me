@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import type {
+  CalendarCleanupPreviewRequest,
+  CalendarCleanupPreviewResult,
   CalendarSnapshot,
   CalendarSnapshotRequest,
   CalendarMutationResult,
@@ -26,7 +28,10 @@ interface CalendarState {
   loadFor: (anchor?: Date) => Promise<void>
   saveEvent: (form: EventForm) => Promise<boolean>
   applyBatch: (items: CalendarBatchItem[], summary: string) => Promise<boolean>
+  previewCleanup: (input: CalendarCleanupPreviewRequest) => Promise<CalendarCleanupPreviewResult>
+  deleteEntities: (eventIds: string[], reminderIds: string[], summary?: string) => Promise<boolean>
   deleteEvent: (id: string) => Promise<boolean>
+  deleteEventOccurrence: (eventId: string, occurrenceStartUtc: string) => Promise<boolean>
   saveReminder: (form: ReminderForm) => Promise<boolean>
   completeReminder: (id: string) => Promise<boolean>
   deleteReminder: (id: string) => Promise<boolean>
@@ -101,10 +106,53 @@ export const useCalendarStore = create<CalendarState>((set, get) => ({
     }
   },
 
+  previewCleanup: (input) => window.remindMe.previewCleanup(input),
+
+  deleteEntities: async (eventIds, reminderIds, summary) => {
+    set({ busy: true, error: null })
+    try {
+      const result = await window.remindMe.deleteEntities(
+        eventIds,
+        reminderIds,
+        get().range,
+        summary
+      )
+      set({
+        snapshot: result.snapshot,
+        toast: { message: result.receipt.summary, undoable: result.receipt.undoable },
+        busy: false
+      })
+      return true
+    } catch (error) {
+      set({ error: errorMessage(error), busy: false })
+      return false
+    }
+  },
+
   deleteEvent: async (id) => {
     set({ busy: true, error: null })
     try {
       const result = await window.remindMe.deleteEvent(id, get().range)
+      set({
+        snapshot: result.snapshot,
+        toast: { message: result.receipt.summary, undoable: result.receipt.undoable },
+        busy: false
+      })
+      return true
+    } catch (error) {
+      set({ error: errorMessage(error), busy: false })
+      return false
+    }
+  },
+
+  deleteEventOccurrence: async (eventId, occurrenceStartUtc) => {
+    set({ busy: true, error: null })
+    try {
+      const result = await window.remindMe.deleteEventOccurrence(
+        eventId,
+        occurrenceStartUtc,
+        get().range
+      )
       set({
         snapshot: result.snapshot,
         toast: { message: result.receipt.summary, undoable: result.receipt.undoable },
