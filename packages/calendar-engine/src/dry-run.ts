@@ -92,6 +92,13 @@ function updateReminders(
   return { reminders: updated, affectedIds }
 }
 
+/**
+ * Simulates a resolved calendar command against a cloned snapshot of state.
+ *
+ * Validates inputs against the contract schemas, never mutates the caller's
+ * state object, and returns the resulting preview state, affected entity IDs,
+ * user-facing summary, and confirmation requirement.
+ */
 export function dryRunCalendarCommand(
   inputCommand: CalendarIRResolved,
   inputState: CalendarState,

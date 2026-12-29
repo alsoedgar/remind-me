@@ -1,6 +1,6 @@
 """Train and promote the compact RemindCore Next advisory understanding heads.
 
-The Phase 4 challenge split is loaded only after development-time architecture
+The challenge split is loaded only after development-time architecture
 selection and confidence calibration have finished. A failed gate writes a
 report but never overwrites the installed planner.
 """
@@ -1031,8 +1031,8 @@ def shipped_baseline_metrics(
     artifact: dict[str, Any], rows: Sequence[dict[str, Any]], metadata: Sequence[dict[str, Any]]
 ) -> dict[str, float]:
     sys.path.insert(0, str(WORKSPACE / "ml"))
-    from remindcore.pipeline import feature_ids as old_feature_ids  # type: ignore
-    from remindcore.pipeline import global_feature_names as old_feature_names  # type: ignore
+    from remindcore.pipeline import feature_ids as old_feature_ids  # type: ignore[import-not-found]
+    from remindcore.pipeline import global_feature_names as old_feature_names  # type: ignore[import-not-found]
 
     head = artifact["heads"]["operation"]
     raw = np.frombuffer(base64.b64decode(head["weightsBase64"]), dtype=np.int8)

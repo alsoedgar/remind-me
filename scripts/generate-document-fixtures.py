@@ -1,3 +1,10 @@
+"""Generate sanitized PDF and image document fixtures for import evaluations.
+
+Writes native, scanned, hybrid, rotated, and multi-page fixtures under
+``fixtures/documents/``. Pass ``--phase0-only`` to regenerate only the newer
+expansion fixtures without rewriting earlier checkpoint files.
+"""
+
 from __future__ import annotations
 
 import argparse

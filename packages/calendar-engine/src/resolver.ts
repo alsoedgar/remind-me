@@ -138,6 +138,13 @@ export function resolveTemporalWindow(
   return { startUtc, endUtc, timezone, allDay: false }
 }
 
+/**
+ * Deterministically resolves a draft CalendarIR command into UTC instants and
+ * validated fields using the caller's temporal context.
+ *
+ * Throws `CalendarResolutionError` for verbatim expressions, invalid/ambiguous
+ * DST local times, or inverted date/recurrence bounds.
+ */
 export function resolveCalendarIR(
   input: CalendarIRDraft,
   inputContext: ResolverContext

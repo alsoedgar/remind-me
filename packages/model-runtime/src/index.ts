@@ -123,11 +123,13 @@ export interface SpeechRecognitionModelFiles {
   totalBytes: number
 }
 
+/** Reads and validates `manifest.json` from the given model root directory. */
 export async function loadModelManifest(modelRoot: string): Promise<ModelManifest> {
   const contents = await readFile(resolve(modelRoot, 'manifest.json'), 'utf8')
   return modelManifestSchema.parse(JSON.parse(contents))
 }
 
+/** Resolves an artifact path under `modelRoot`, throwing if it escapes the root directory. */
 export function resolveModelArtifactPath(modelRoot: string, artifactPath: string): string {
   const root = resolve(modelRoot)
   const absolutePath = resolve(root, artifactPath)
@@ -147,6 +149,12 @@ async function sha256File(filePath: string): Promise<string> {
   })
 }
 
+/**
+ * Verifies byte lengths and SHA-256 checksums for every artifact in `manifest`.
+ *
+ * `valid` is true when all required artifacts pass; optional artifact failures
+ * are still reported in `artifacts`.
+ */
 export async function verifyModelManifest(
   modelRoot: string,
   manifest: ModelManifest

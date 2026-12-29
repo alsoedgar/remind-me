@@ -823,7 +823,7 @@ export class OptionalFlexModelRuntime {
         try {
           active.onStatus?.(parsed.data)
         } catch {
-          // Renderer progress is best-effort.
+          // Renderer progress is best-effort and must never interrupt local inference.
         }
       }
       return
@@ -834,7 +834,7 @@ export class OptionalFlexModelRuntime {
       try {
         active.onChatChunk?.(text)
       } catch {
-        // Renderer progress is best-effort and must never interrupt local inference.
+        // See status callback handling above.
       }
       return
     }

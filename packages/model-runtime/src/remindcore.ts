@@ -1031,6 +1031,7 @@ export class RemindCorePlanner {
     }
   }
 
+  /** Loads and schema-validates the bundled RemindCore INT8 artifact from disk. */
   static async load(modelRoot: string): Promise<RemindCorePlanner> {
     const path = resolve(modelRoot, 'remindcore', 'remindcore-v0.1-int8.json')
     const contents = await readFile(path, 'utf8')

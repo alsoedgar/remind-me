@@ -603,8 +603,7 @@ export function DocumentImportDialog({ onClose }: { onClose: () => void }): Reac
               )
             }
           } catch {
-            // The optional model can add only grounded review candidates. The
-            // deterministic result remains intact if the pack is unavailable.
+            // Optional model is advisory; keep deterministic results (see repair above).
           }
         }
         const editable = reviewedPlan.drafts.map((draft) => ({

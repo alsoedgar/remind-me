@@ -125,6 +125,12 @@ function occurrenceForDate(event: EventEntity, date: Temporal.PlainDate): EventO
   })
 }
 
+/**
+ * Expands an active event into concrete occurrences overlapping the UTC range.
+ *
+ * Evaluates recurrence rules in the event's local timezone, skips dates listed
+ * in `exceptions`, and caps iteration to avoid unbounded expansion.
+ */
 export function expandEventOccurrences(
   event: EventEntity,
   rangeStartUtc: string,
@@ -197,6 +203,7 @@ export function expandEventOccurrences(
   return occurrences
 }
 
+/** Expands all active events overlapping the UTC range, sorted by start time then title. */
 export function expandEventsInRange(
   events: readonly EventEntity[],
   rangeStartUtc: string,
@@ -211,6 +218,7 @@ export function expandEventsInRange(
     )
 }
 
+/** Returns sorted active event occurrences that strictly overlap the UTC window. */
 export function findOccurrenceConflicts(
   events: readonly EventEntity[],
   rangeStartUtc: string,

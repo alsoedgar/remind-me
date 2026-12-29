@@ -130,7 +130,7 @@ function qualityCalendarFactPacket(value) {
     const packet = JSON.parse(value)
     if (packet?.schemaVersion === 1 && Array.isArray(packet.facts)) return JSON.stringify(packet)
   } catch {
-    // Frozen Phase 0 cases before the Phase 4 contract use labeled JSON lines.
+    // Legacy quality fixtures use labeled JSON lines instead of a schemaVersion 1 packet.
   }
   const focusMatch = /^DIALOGUE_FOCUS=(.+)$/mu.exec(value)
   const calendarMatch = /^CALENDAR=(.+)$/mu.exec(value)

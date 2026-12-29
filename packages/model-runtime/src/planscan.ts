@@ -71,6 +71,10 @@ export interface PlanScanInfo {
   error: string | null
 }
 
+/**
+ * Loads and validates PlanScan artifact metadata and verifies the weights file
+ * exists as a regular file under `modelRoot/planscan`.
+ */
 export async function loadPlanScanInfo(modelRoot: string): Promise<PlanScanInfo> {
   const configurationPath = resolve(modelRoot, 'planscan', 'planscan-v0.1-int8.json')
   const artifact = planScanInfoArtifactSchema.parse(

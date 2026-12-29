@@ -389,6 +389,10 @@ export class RemindSpeakPlanner {
     }
   }
 
+  /**
+   * Loads the bundled RemindSpeak artifact, decompresses its weights, and
+   * verifies uncompressed byte length and SHA-256 integrity.
+   */
   static async load(modelRoot: string): Promise<RemindSpeakPlanner> {
     const configurationPath = resolve(modelRoot, 'remindspeak', 'remindspeak-v0.1-int8.json')
     const configuration = await readFile(configurationPath, 'utf8')
