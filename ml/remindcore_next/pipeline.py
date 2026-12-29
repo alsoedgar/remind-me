@@ -430,6 +430,145 @@ def train_ensemble(
     return weight_sum / divisor, bias_sum / divisor
 
 
+def make_design_matrix(
+    items: Sequence[tuple[np.ndarray, int]], buckets: int
+) -> tuple[np.ndarray, np.ndarray]:
+    row_count = len(items)
+    matrix = np.zeros((row_count, buckets), dtype=np.float32)
+    targets = np.zeros(row_count, dtype=np.int64)
+    for row_index, (ids, label) in enumerate(items):
+        if ids.size > 0:
+            matrix[row_index, ids] = 1.0 / math.sqrt(float(ids.size))
+        targets[row_index] = label
+    return matrix, targets
+
+
+def compute_sample_weights(
+    targets: np.ndarray, label_count: int, weighting: str
+) -> np.ndarray:
+    if weighting == "uniform":
+        weights = np.ones(targets.size, dtype=np.float64)
+    elif weighting in ("inv", "inv_sqrt", "inv_p25"):
+        counts = np.bincount(targets, minlength=label_count).astype(np.float64)
+        present = counts > 0
+        power = 1.0 if weighting == "inv" else 0.5 if weighting == "inv_sqrt" else 0.25
+        class_weights = np.zeros(label_count, dtype=np.float64)
+        mean_count = float(counts[present].mean())
+        class_weights[present] = (mean_count / counts[present]) ** power
+        weights = class_weights[targets]
+    else:
+        raise ValueError(f"Unsupported classWeighting mode: {weighting}")
+    return (weights / weights.sum()).astype(np.float32)
+
+
+def train_logreg_lbfgs(
+    items: Sequence[tuple[np.ndarray, int]],
+    label_count: int,
+    buckets: int,
+    *,
+    l2: float = 1e-6,
+    weighting: str = "inv",
+    max_iterations: int = 45,
+    history_size: int = 8,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Train exact L2-regularized multinomial logistic regression via L-BFGS."""
+    design, targets = make_design_matrix(items, buckets)
+    sample_weights = compute_sample_weights(targets, label_count, weighting)
+    row_count, feature_count = design.shape
+    one_hot = np.zeros((row_count, label_count), dtype=np.float32)
+    row_indices = np.arange(row_count)
+    one_hot[row_indices, targets] = 1.0
+    sw_col = sample_weights[:, None]
+
+    def loss_and_grad(theta: np.ndarray) -> tuple[float, np.ndarray]:
+        weights = theta[: label_count * feature_count].reshape((label_count, feature_count))
+        bias = theta[label_count * feature_count :]
+        logits = design @ weights.T + bias[None, :]
+        logits -= logits.max(axis=1, keepdims=True)
+        exponentials = np.exp(logits)
+        totals = exponentials.sum(axis=1, keepdims=True)
+        probabilities = exponentials / totals
+        cross_entropy = -float(
+            np.sum(sample_weights * (logits[row_indices, targets] - np.log(totals[:, 0] + 1e-12)))
+        )
+        regularization = 0.5 * l2 * float(np.sum(weights * weights))
+        diff = sw_col * (probabilities - one_hot)
+        grad_weights = diff.T @ design + l2 * weights
+        grad_bias = diff.sum(axis=0)
+        return cross_entropy + regularization, np.concatenate(
+            [grad_weights.ravel(), grad_bias]
+        ).astype(np.float32)
+
+    theta = np.zeros(label_count * feature_count + label_count, dtype=np.float32)
+    loss, grad = loss_and_grad(theta)
+    s_history: list[np.ndarray] = []
+    y_history: list[np.ndarray] = []
+    rho_history: list[float] = []
+    iterations = 0
+    for iterations in range(1, max_iterations + 1):
+        grad_norm = float(np.linalg.norm(grad))
+        if grad_norm < 1e-5:
+            break
+        q = grad.copy()
+        history_len = len(s_history)
+        alphas = [0.0] * history_len
+        for idx in range(history_len - 1, -1, -1):
+            alpha = rho_history[idx] * float(np.dot(s_history[idx], q))
+            alphas[idx] = alpha
+            q -= alpha * y_history[idx]
+        if history_len > 0:
+            last_y = y_history[-1]
+            gamma = float(np.dot(s_history[-1], last_y)) / max(1e-12, float(np.dot(last_y, last_y)))
+            direction = gamma * q
+        else:
+            direction = q
+        for idx in range(history_len):
+            beta = rho_history[idx] * float(np.dot(y_history[idx], direction))
+            direction += s_history[idx] * (alphas[idx] - beta)
+        direction = -direction
+        directional_derivative = float(np.dot(grad, direction))
+        if directional_derivative >= 0:
+            direction = -grad
+            directional_derivative = -float(np.dot(grad, grad))
+            s_history.clear()
+            y_history.clear()
+            rho_history.clear()
+        step = 1.0 if history_len > 0 else min(1.0, 1.0 / max(1e-6, grad_norm))
+        accepted = False
+        next_loss = loss
+        next_grad = grad
+        for _ in range(12):
+            candidate_theta = theta + step * direction
+            candidate_loss, candidate_grad = loss_and_grad(candidate_theta)
+            if candidate_loss <= loss + 1e-4 * step * directional_derivative:
+                s_vec = candidate_theta - theta
+                y_vec = candidate_grad - grad
+                curvature = float(np.dot(s_vec, y_vec))
+                theta = candidate_theta
+                next_loss, next_grad = candidate_loss, candidate_grad
+                if curvature > 1e-10:
+                    if len(s_history) >= history_size:
+                        s_history.pop(0)
+                        y_history.pop(0)
+                        rho_history.pop(0)
+                    s_history.append(s_vec)
+                    y_history.append(y_vec)
+                    rho_history.append(1.0 / curvature)
+                accepted = True
+                break
+            step *= 0.5
+        if not accepted:
+            break
+        if abs(loss - next_loss) < 1e-5 * max(1.0, abs(loss)):
+            loss, grad = next_loss, next_grad
+            break
+        loss, grad = next_loss, next_grad
+    print(f"    lbfgs finished at iter {iterations}/{max_iterations}, loss={loss:.5f}")
+    weights = theta[: label_count * feature_count].reshape((label_count, feature_count)).astype(np.float32)
+    bias = theta[label_count * feature_count :].astype(np.float32)
+    return weights, bias
+
+
 def softmax(logits: np.ndarray, temperature: float = 1.0) -> np.ndarray:
     adjusted = logits / max(0.05, temperature)
     adjusted -= float(np.max(adjusted))
@@ -438,11 +577,16 @@ def softmax(logits: np.ndarray, temperature: float = 1.0) -> np.ndarray:
 
 
 def calibrate_temperature(logits: Sequence[np.ndarray], expected: Sequence[int]) -> float:
+    logit_matrix = np.asarray(logits, dtype=np.float64)
+    label_array = np.asarray(expected, dtype=np.int64)
+    row_indices = np.arange(len(label_array))
     best = (1.0, float("inf"))
-    for temperature in np.linspace(0.4, 4.0, 73):
-        loss = 0.0
-        for values, label in zip(logits, expected, strict=True):
-            loss -= math.log(max(1e-9, float(softmax(values, float(temperature))[label])))
+    for temperature in np.geomspace(0.05, 4.0, 80):
+        adjusted = logit_matrix / float(temperature)
+        adjusted -= adjusted.max(axis=1, keepdims=True)
+        loss = float(
+            np.mean(np.log(np.exp(adjusted).sum(axis=1)) - adjusted[row_indices, label_array])
+        )
         if loss < best[1]:
             best = (float(temperature), loss)
     return round(best[0], 3)
@@ -745,19 +889,30 @@ def train_candidate(
     buckets: int,
     flags: dict[str, bool],
 ) -> tuple[dict[str, np.ndarray], dict[str, float]]:
-    print(f"training candidate buckets={buckets} flags={flags}")
+    trainer = str(config.get("trainer", "perceptron"))
+    print(f"training candidate buckets={buckets} flags={flags} trainer={trainer}")
     items = build_training_items(rows, metadata, labels, buckets, flags)
     arrays: dict[str, np.ndarray] = {}
     for head_index, name in enumerate(ASSISTANT_HEAD_NAMES):
         print(f" {name} head ({len(items[name])} raw examples)")
-        weights, bias = train_ensemble(
-            items[name],
-            len(labels[name]),
-            buckets,
-            int(config["epochs"]),
-            int(config["seed"]) + head_index * 101,
-            config["ensembleSeedOffsets"],
-        )
+        if trainer == "logreg-lbfgs":
+            weights, bias = train_logreg_lbfgs(
+                items[name],
+                len(labels[name]),
+                buckets,
+                l2=float(config.get("l2", 1e-6)),
+                weighting=str(config.get("classWeighting", "inv")),
+                max_iterations=int(config.get("maxIterations", 45)),
+            )
+        else:
+            weights, bias = train_ensemble(
+                items[name],
+                len(labels[name]),
+                buckets,
+                int(config["epochs"]),
+                int(config["seed"]) + head_index * 101,
+                config["ensembleSeedOffsets"],
+            )
         arrays[f"{name}_weights"] = weights
         arrays[f"{name}_bias"] = bias
     return arrays, {}
@@ -1015,7 +1170,13 @@ def choose_routing_threshold(
         precision = sum(value["routingCorrect"] for value in selected) / len(selected)
         if precision >= minimum_precision and len(selected) > best[1]:
             best = (threshold, len(selected))
-    return max(float(best[0]), float(config["minimumRoutingConfidence"]))
+    raw_threshold = max(float(best[0]), float(config["minimumRoutingConfidence"]))
+    logit_margin = float(config.get("selectiveLogitMargin", 0.0))
+    if logit_margin > 0.0:
+        clipped = min(max(raw_threshold, 1e-4), 1.0 - 1e-4)
+        shifted = 1.0 / (1.0 + math.exp(-(math.log(clipped / (1.0 - clipped)) + logit_margin)))
+        return round(max(raw_threshold, min(0.9999, shifted)), 6)
+    return raw_threshold
 
 
 def dequantized_arrays(arrays: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -1314,6 +1475,11 @@ def build_artifact(
         },
         "training": {
             "seed": config["seed"],
+            "trainer": config.get("trainer", "perceptron"),
+            "l2": config.get("l2"),
+            "classWeighting": config.get("classWeighting"),
+            "maxIterations": config.get("maxIterations"),
+            "selectiveLogitMargin": config.get("selectiveLogitMargin", 0.0),
             "capacityCandidates": config["capacityCandidates"],
             "selectedBuckets": buckets,
             "corpusManifestSha256": corpus_manifest_sha,
@@ -1404,15 +1570,20 @@ def export_onnx(artifact: dict[str, Any]) -> None:
     onnx.save_model(model, ONNX_PATH)
 
 
+def write_json_lf(path: Path, value: Any) -> None:
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(json.dumps(value, indent=2) + "\n")
+
+
 def update_sidecars(artifact: dict[str, Any]) -> None:
     tokenizer = read_json(TOKENIZER_PATH)
     tokenizer["assistantBuckets"] = artifact["assistant"]["buckets"]
     tokenizer["assistantMaximumActions"] = artifact["assistant"]["maximumActions"]
     tokenizer["assistantFeatureEncoder"] = artifact["assistant"]["featureEncoder"]
-    TOKENIZER_PATH.write_text(json.dumps(tokenizer, indent=2) + "\n", encoding="utf-8")
+    write_json_lf(TOKENIZER_PATH, tokenizer)
     thresholds = read_json(THRESHOLDS_PATH)
     thresholds["assistantRouting"] = artifact["assistant"]["thresholds"]
-    THRESHOLDS_PATH.write_text(json.dumps(thresholds, indent=2) + "\n", encoding="utf-8")
+    write_json_lf(THRESHOLDS_PATH, thresholds)
 
 
 def update_release_manifest(config: dict[str, Any]) -> None:
@@ -1448,7 +1619,7 @@ def update_release_manifest(config: dict[str, Any]) -> None:
                 "generator": "ml/remindcore_next/pipeline.py",
             }
         )
-    RELEASE_MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    write_json_lf(RELEASE_MANIFEST_PATH, manifest)
 
 
 def artifact_record(path: Path) -> dict[str, Any]:
@@ -1462,10 +1633,13 @@ def artifact_record(path: Path) -> dict[str, Any]:
 
 def write_report(report: dict[str, Any]) -> None:
     REPORT_DIRECTORY.mkdir(parents=True, exist_ok=True)
-    REPORT_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    write_json_lf(REPORT_PATH, report)
     selected = report["selection"]
-    challenge = report["challenge"]
+    challenge = report["quantizedChallenge"]
+    float_challenge = report["challenge"]
+    qdrop_pts = max(0.0, (float_challenge["exactSequenceAccuracy"] - challenge["exactSequenceAccuracy"]) * 100.0)
     status = "promoted" if report["promoted"] else "not promoted"
+    trainer = report["provenance"].get("trainer", "perceptron")
     model_card = "\n".join(
         [
             "# RemindCore Next model card",
@@ -1473,13 +1647,15 @@ def write_report(report: dict[str, Any]) -> None:
             f"**Status:** {status}",
             f"**Version:** {report['version']}",
             f"**Selected capacity:** {selected['buckets']} hash buckets",
+            f"**Trainer:** `{trainer}`",
             "",
             "The added student heads are project-owned, zero-initialized classifiers trained from scratch. Qwen supplied only deterministically curated wording; no Qwen weights, private user data, or conversation logs were used.",
             "",
-            "## Developer challenge",
+            "## Developer challenge (INT8 quantized, 390 rows)",
             "",
             f"- Route accuracy: {challenge['routeAccuracy']:.1%}",
             f"- First capability accuracy: {challenge['firstCapabilityAccuracy']:.1%}",
+            f"- Action count accuracy: {challenge['actionCountAccuracy']:.1%}",
             f"- Exact ordered sequence accuracy: {challenge['exactSequenceAccuracy']:.1%}",
             f"- Multi-action exact accuracy: {challenge['multiActionExactAccuracy']:.1%}",
             f"- Selective routing precision/coverage: {challenge['selectivePrecision']:.1%} / {challenge['selectiveCoverage']:.1%}",
@@ -1488,8 +1664,9 @@ def write_report(report: dict[str, Any]) -> None:
             f"- Scope accuracy: {challenge['scopeAccuracy']:.1%}",
             f"- Selection accuracy: {challenge['selectionAccuracy']:.1%}",
             f"- Turn-kind accuracy: {challenge['turnKindAccuracy']:.1%}",
+            f"- Quantization drop (exact sequence): {qdrop_pts:.2f} pt",
             "",
-            f"The challenge was evaluated in {report['provenance']['developerChallengeEvaluationRounds']} recorded engineering rounds while the generic multi-action decoder and runtime parity were corrected. It is not untouched or independently human-blind. The honest human-blind count remains zero until Phase 8. The model is advisory only and cannot resolve, confirm, execute, or persist an action.",
+            f"The challenge was evaluated in {report['provenance']['developerChallengeEvaluationRounds']} recorded engineering rounds while the generic multi-action decoder, trainer, and runtime parity were improved. It is not untouched or independently human-blind. The honest human-blind count remains zero until Phase 8. The model is advisory only and cannot resolve, confirm, execute, or persist an action.",
             "",
         ]
     )
@@ -1712,13 +1889,17 @@ def main() -> None:
         "gates": gates,
         "provenance": {
             "initialization": "exact zeros",
+            "trainer": config.get("trainer", "perceptron"),
+            "l2": config.get("l2"),
+            "classWeighting": config.get("classWeighting"),
+            "selectiveLogitMargin": config.get("selectiveLogitMargin", 0.0),
             "teacherRole": "curated delexicalized wording only",
             "teacherWeightsImported": False,
             "pretrainedWeightsUsed": False,
             "personalDataUsed": False,
             "humanBlindExamplesUsed": 0,
             "challengeOpenedAfterSelection": True,
-            "developerChallengeEvaluationRounds": 7,
+            "developerChallengeEvaluationRounds": 8,
             "teacherCuration": teacher_curation,
         },
         "safety": {
@@ -1746,12 +1927,23 @@ def main() -> None:
             teacher_curation,
         )
         encoded = (compact_json(artifact) + "\n").encode("utf-8")
+        max_params = int(config.get("maximumParameterCount", 0))
+        param_count = int(artifact["architecture"]["parameterCount"])
         if len(encoded) > int(config["maximumArtifactBytes"]):
             promoted = False
             report["promoted"] = False
             report["gates"]["maximumArtifactBytes"] = {
                 "actual": len(encoded),
                 "required": int(config["maximumArtifactBytes"]),
+                "comparison": "<=",
+                "passed": False,
+            }
+        elif max_params > 0 and param_count > max_params:
+            promoted = False
+            report["promoted"] = False
+            report["gates"]["maximumParameterCount"] = {
+                "actual": param_count,
+                "required": max_params,
                 "comparison": "<=",
                 "passed": False,
             }

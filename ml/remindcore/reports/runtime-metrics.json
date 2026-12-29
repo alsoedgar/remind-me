@@ -3,11 +3,11 @@
   "model": {
     "available": true,
     "id": "remindcore-hashframe-context-en-qwen-assisted",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "architecture": "HashFrame Context joint semantic and AssistantPlan advisory planner",
     "parameterCount": 4796416,
     "quantization": "symmetric-int8-per-output-channel",
-    "modelBytes": 6414443,
+    "modelBytes": 6414810,
     "mode": "confidence-gated-hybrid",
     "teacherUsed": true,
     "assistantPlanAvailable": true,
@@ -24,10 +24,10 @@
     "eligibleAssistedCoverage": 0.175,
     "schemaValidity": 1,
     "rulesSafeOperationAccuracy": 0.10194174757281553,
-    "hybridSafeOperationAccuracy": 0.4174757281553398,
+    "hybridSafeOperationAccuracy": 0.42718446601941745,
     "warmLatencyMs": {
-      "median": 0.6203000000000429,
-      "p95": 1.5149000000000115
+      "median": 1.1836570000000393,
+      "p95": 2.180691999999908
     }
   },
   "assertions": {

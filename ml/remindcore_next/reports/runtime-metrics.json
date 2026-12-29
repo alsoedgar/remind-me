@@ -3,11 +3,11 @@
   "model": {
     "available": true,
     "id": "remindcore-hashframe-context-en-qwen-assisted",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "architecture": "HashFrame Context joint semantic and AssistantPlan advisory planner",
     "parameterCount": 4796416,
     "quantization": "symmetric-int8-per-output-channel",
-    "modelBytes": 6414443,
+    "modelBytes": 6414810,
     "mode": "confidence-gated-hybrid",
     "teacherUsed": true,
     "assistantPlanAvailable": true,
@@ -17,21 +17,21 @@
   },
   "challenge": {
     "examples": 390,
-    "routeAccuracy": 0.8923076923076924,
-    "firstCapabilityAccuracy": 0.6,
-    "actionCountAccuracy": 0.9102564102564102,
-    "exactSequenceAccuracy": 0.5076923076923077,
+    "routeAccuracy": 0.9256410256410257,
+    "firstCapabilityAccuracy": 0.6717948717948717,
+    "actionCountAccuracy": 0.9025641025641026,
+    "exactSequenceAccuracy": 0.5769230769230769,
     "selectivePrecision": 1,
-    "selectiveCoverage": 0.15384615384615385,
+    "selectiveCoverage": 0.3923076923076923,
     "dialogueRelationAccuracy": 0.958974358974359,
-    "requestedAttributeAccuracy": 0.8717948717948718,
-    "scopeAccuracy": 0.9717948717948718,
-    "selectionAccuracy": 0.9358974358974359,
-    "turnKindAccuracy": 0.8589743589743589
+    "requestedAttributeAccuracy": 0.8794871794871795,
+    "scopeAccuracy": 0.9666666666666667,
+    "selectionAccuracy": 0.9256410256410257,
+    "turnKindAccuracy": 0.8717948717948718
   },
   "latencyMs": {
-    "median": 0.5276999999999816,
-    "p95": 1.3777999999999793
+    "median": 1.099920000000111,
+    "p95": 2.6157289999999875
   },
   "assertions": {
     "typescriptInt8Parity": true,
