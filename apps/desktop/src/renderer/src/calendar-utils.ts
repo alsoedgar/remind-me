@@ -1,3 +1,4 @@
+import { Temporal } from '@js-temporal/polyfill'
 import type {
   CalendarSnapshotRequest,
   EventEntity,
@@ -130,4 +131,46 @@ export function recurrenceLabel(
   return recurrence.interval === 1
     ? `Every ${frequency}`
     : `Every ${recurrence.interval} ${frequency}s`
+}
+
+export type SnoozePreset = '15m' | '1h' | 'tomorrow-9am'
+
+export function computeSnoozeUntilUtc(
+  preset: SnoozePreset,
+  timezone: string,
+  now: Temporal.Instant = Temporal.Now.instant()
+): string {
+  if (preset === '15m') {
+    return now.add({ minutes: 15 }).toString({ fractionalSecondDigits: 3 })
+  }
+  if (preset === '1h') {
+    return now.add({ hours: 1 }).toString({ fractionalSecondDigits: 3 })
+  }
+  const tomorrow = now.toZonedDateTimeISO(timezone).toPlainDate().add({ days: 1 })
+  return tomorrow
+    .toZonedDateTime({
+      timeZone: timezone,
+      plainTime: Temporal.PlainTime.from('09:00')
+    })
+    .toInstant()
+    .toString({ fractionalSecondDigits: 3 })
+}
+
+export type QuickDuePreset = 'today' | 'tomorrow' | 'next-week' | 'none'
+
+export function quickDueValues(
+  preset: QuickDuePreset,
+  timezone: string,
+  now: Temporal.Instant = Temporal.Now.instant()
+): { dueDate: string | null; dueTime: string | null } {
+  if (preset === 'none') return { dueDate: null, dueTime: null }
+  const zonedNow = now.toZonedDateTimeISO(timezone)
+  const today = zonedNow.toPlainDate()
+  if (preset === 'today') {
+    const nextHour =
+      zonedNow.hour < 23 ? `${String(zonedNow.hour + 1).padStart(2, '0')}:00` : '23:59'
+    return { dueDate: today.toString(), dueTime: nextHour }
+  }
+  const days = preset === 'tomorrow' ? 1 : 7
+  return { dueDate: today.add({ days }).toString(), dueTime: '09:00' }
 }

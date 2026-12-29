@@ -14,6 +14,7 @@ import {
   type AssistantStreamEvent
 } from './assistant-api'
 import { calendarIRDraftSchema, calendarIRResolvedSchema } from './calendar-ir'
+import { isoInstantSchema } from './common'
 import type { calendarBatchItemSchema } from './calendar-api'
 import {
   availabilityRequestSchema,
@@ -112,6 +113,8 @@ export const ipcChannels = {
   eventDeleteOccurrence: 'event:delete-occurrence',
   reminderSave: 'reminder:save',
   reminderComplete: 'reminder:complete',
+  reminderReopen: 'reminder:reopen',
+  reminderSnooze: 'reminder:snooze',
   reminderDelete: 'reminder:delete',
   historyUndo: 'history:undo',
   dataExport: 'data:export',
@@ -405,6 +408,22 @@ export const ipcContracts = {
       .strict(),
     response: calendarMutationResultSchema
   },
+  [ipcChannels.reminderReopen]: {
+    request: z
+      .object({ target: entityIdRequestSchema, range: calendarSnapshotRequestSchema })
+      .strict(),
+    response: calendarMutationResultSchema
+  },
+  [ipcChannels.reminderSnooze]: {
+    request: z
+      .object({
+        target: entityIdRequestSchema,
+        untilUtc: isoInstantSchema,
+        range: calendarSnapshotRequestSchema
+      })
+      .strict(),
+    response: calendarMutationResultSchema
+  },
   [ipcChannels.reminderDelete]: {
     request: z
       .object({ target: entityIdRequestSchema, range: calendarSnapshotRequestSchema })
@@ -616,6 +635,15 @@ export interface RemindMeBridge {
   ) => Promise<z.infer<typeof calendarMutationResultSchema>>
   completeReminder: (
     id: string,
+    range: z.infer<typeof calendarSnapshotRequestSchema>
+  ) => Promise<z.infer<typeof calendarMutationResultSchema>>
+  reopenReminder: (
+    id: string,
+    range: z.infer<typeof calendarSnapshotRequestSchema>
+  ) => Promise<z.infer<typeof calendarMutationResultSchema>>
+  snoozeReminder: (
+    id: string,
+    untilUtc: string,
     range: z.infer<typeof calendarSnapshotRequestSchema>
   ) => Promise<z.infer<typeof calendarMutationResultSchema>>
   deleteReminder: (

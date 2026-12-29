@@ -1317,6 +1317,26 @@ export class SqliteCalendarRepository {
     ) {
       return 'removed a date from a repeating event'
     }
+    if (action.operation === 'reminder.complete' || action.operation === 'reminder.update') {
+      const beforeById = new Map(before.reminders.map((reminder) => [reminder.id, reminder]))
+      const changed = after.reminders.filter((reminder) => {
+        const previous = beforeById.get(reminder.id)
+        return previous && JSON.stringify(previous) !== JSON.stringify(reminder)
+      })
+      if (changed.length === 1) {
+        const next = changed[0]!
+        const previous = beforeById.get(next.id)!
+        if (previous.status === 'completed' && next.status === 'active') {
+          return 'reopened a reminder'
+        }
+        if (previous.status === 'active' && next.status === 'completed') {
+          return 'completed a reminder'
+        }
+        if (action.operation === 'reminder.update') {
+          return 'updated a reminder'
+        }
+      }
+    }
     return action.operation.replace('.', ' ')
   }
 }
