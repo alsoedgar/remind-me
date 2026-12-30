@@ -60,6 +60,7 @@ let active = false
 let activeController = null
 let activeJobId = null
 let sessionUseCounts = new WeakMap()
+let systemTokenCounts = new Map()
 
 function post(message) {
   parentPort.postMessage(message)
@@ -273,6 +274,7 @@ async function disposeRuntime() {
     loadedKey = null
     loadedProfile = null
     sessionUseCounts = new WeakMap()
+    systemTokenCounts = new Map()
   }
 }
 
@@ -323,6 +325,8 @@ async function ensureRuntime(request, signal) {
   } else {
     sharedSequence = context.getSequence()
   }
+  if (!grammar) grammar = await llama.createGrammarForJsonSchema(plannerSchema)
+  if (!chatGrammar) chatGrammar = await llama.createGrammarForJsonSchema(chatSchema)
   loadedProfile = profile
   loadedKey = key
   return true
@@ -332,8 +336,18 @@ function tokenLength(text) {
   return model.tokenize(text).length
 }
 
-function clippedText(text, budget, mode) {
-  const tokens = model.tokenize(text)
+function systemTokenLength(text) {
+  const cached = systemTokenCounts.get(text)
+  if (cached !== undefined) return cached
+  const count = tokenLength(text)
+  systemTokenCounts.set(text, count)
+  return count
+}
+
+function clippedText(text, budget, mode, tokenCache) {
+  const cachedTokens = tokenCache?.get(text)
+  const tokens = cachedTokens ?? model.tokenize(text)
+  if (tokenCache && !cachedTokens) tokenCache.set(text, tokens)
   if (tokens.length <= budget) return { text, truncated: false }
   if (budget <= 8) return { text: '', truncated: true }
   if (mode === 'tail') {
@@ -349,6 +363,15 @@ function clippedText(text, budget, mode) {
     }
   }
   return { text: `${model.detokenize(tokens.slice(0, budget - 4))} […]`, truncated: true }
+}
+
+function cachedTokenLength(text, lengthCache) {
+  if (!text) return 0
+  const cached = lengthCache.get(text)
+  if (cached !== undefined) return cached
+  const count = tokenLength(text)
+  lengthCache.set(text, count)
+  return count
 }
 
 function weightedBudgets(lengths, available) {
@@ -376,9 +399,9 @@ function weightedBudgets(lengths, available) {
   return budgets
 }
 
-function clippedCalendarPacket(value, budget) {
+function clippedCalendarPacket(value, budget, lengthCache = new Map(), tokenCache = new Map()) {
   if (!value || budget <= 0) return { text: '', truncated: Boolean(value) }
-  if (tokenLength(value) <= budget) return { text: value, truncated: false }
+  if (cachedTokenLength(value, lengthCache) <= budget) return { text: value, truncated: false }
   try {
     const packet = JSON.parse(value)
     if (
@@ -386,21 +409,47 @@ function clippedCalendarPacket(value, budget) {
       !Array.isArray(packet.facts) ||
       typeof packet.truncated !== 'boolean'
     ) {
-      return clippedText(value, budget, 'head')
+      return clippedText(value, budget, 'head', tokenCache)
     }
-    const fitted = { ...packet, facts: [...packet.facts], truncated: true }
-    let text = JSON.stringify(fitted)
-    while (fitted.facts.length > 0 && tokenLength(text) > budget) {
-      fitted.facts.pop()
-      text = JSON.stringify(fitted)
+    const base = { ...packet, truncated: true }
+    let low = 0
+    let high = packet.facts.length
+    let best = 0
+    let bestText = ''
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2)
+      const candidateText = JSON.stringify({ ...base, facts: packet.facts.slice(0, mid) })
+      if (cachedTokenLength(candidateText, lengthCache) <= budget) {
+        best = mid
+        bestText = candidateText
+        low = mid + 1
+      } else {
+        high = mid - 1
+      }
     }
-    return tokenLength(text) <= budget ? { text, truncated: true } : { text: '', truncated: true }
+    const fitted = { ...base, facts: [...packet.facts] }
+    while (fitted.facts.length > best) fitted.facts.pop()
+    const text = bestText || JSON.stringify(fitted)
+    return cachedTokenLength(text, lengthCache) <= budget
+      ? { text, truncated: true }
+      : { text: '', truncated: true }
   } catch {
-    return clippedText(value, budget, 'head')
+    return clippedText(value, budget, 'head', tokenCache)
   }
 }
 
 function fitChatPrompt(input, maxTokens, session) {
+  const tokenCache = new Map()
+  const lengthCache = new Map()
+  const measure = (text) => {
+    if (!text) return 0
+    const cachedLength = lengthCache.get(text)
+    if (cachedLength !== undefined) return cachedLength
+    const tokens = tokenCache.get(text) ?? model.tokenize(text)
+    if (!tokenCache.has(text)) tokenCache.set(text, tokens)
+    lengthCache.set(text, tokens.length)
+    return tokens.length
+  }
   const raw = {
     profile: profileText(input),
     summary: input.conversationSummary,
@@ -415,18 +464,19 @@ function fitChatPrompt(input, maxTokens, session) {
     calendar: '',
     message: ''
   })
-  const fixedTokens = tokenLength(CHAT_SYSTEM_PROMPT) + tokenLength(blankPrompt) + 192
+  const chatSystemTokens = systemTokenLength(CHAT_SYSTEM_PROMPT)
+  const fixedTokens = chatSystemTokens + cachedTokenLength(blankPrompt, lengthCache) + 192
   const available = Math.max(0, session.sequence.contextSize - maxTokens - fixedTokens)
   const lengths = Object.fromEntries(
-    Object.entries(raw).map(([key, value]) => [key, tokenLength(value)])
+    Object.entries(raw).map(([key, value]) => [key, measure(value)])
   )
   const budgets = weightedBudgets(lengths, available)
   const fitted = {
-    profile: clippedText(raw.profile, budgets.profile, 'head'),
-    summary: clippedText(raw.summary, budgets.summary, 'tail'),
-    history: clippedText(raw.history, budgets.history, 'tail'),
-    calendar: clippedCalendarPacket(raw.calendar, budgets.calendar),
-    message: clippedText(raw.message, budgets.message, 'middle')
+    profile: clippedText(raw.profile, budgets.profile, 'head', tokenCache),
+    summary: clippedText(raw.summary, budgets.summary, 'tail', tokenCache),
+    history: clippedText(raw.history, budgets.history, 'tail', tokenCache),
+    calendar: clippedCalendarPacket(raw.calendar, budgets.calendar, lengthCache, tokenCache),
+    message: clippedText(raw.message, budgets.message, 'middle', tokenCache)
   }
   const prompt = chatPrompt(input, {
     profile: fitted.profile.text,
@@ -439,18 +489,19 @@ function fitChatPrompt(input, maxTokens, session) {
     prompt,
     inputTokens: Math.min(
       session.sequence.contextSize,
-      tokenLength(CHAT_SYSTEM_PROMPT) + tokenLength(prompt) + 32
+      chatSystemTokens + cachedTokenLength(prompt, lengthCache) + 32
     ),
     inputTruncated: Object.values(fitted).some((section) => section.truncated)
   }
 }
 
 function fitPlanPrompt(request, maxTokens, session) {
+  const planSystemTokens = systemTokenLength(PLAN_SYSTEM_PROMPT)
   const withoutDialogue = planPrompt({
     ...request,
     context: { ...request.context, dialogueContext: '' }
   })
-  const fixedTokens = tokenLength(PLAN_SYSTEM_PROMPT) + tokenLength(withoutDialogue) + 192
+  const fixedTokens = planSystemTokens + tokenLength(withoutDialogue) + 192
   const dialogueBudget = Math.max(0, session.sequence.contextSize - maxTokens - fixedTokens)
   const dialogue = clippedText(request.context.dialogueContext || '', dialogueBudget, 'head')
   const prompt = planPrompt({
@@ -461,7 +512,7 @@ function fitPlanPrompt(request, maxTokens, session) {
     prompt,
     inputTokens: Math.min(
       session.sequence.contextSize,
-      tokenLength(PLAN_SYSTEM_PROMPT) + tokenLength(prompt) + 32
+      planSystemTokens + tokenLength(prompt) + 32
     ),
     inputTruncated: dialogue.truncated
   }
@@ -469,7 +520,7 @@ function fitPlanPrompt(request, maxTokens, session) {
 
 function fitDocumentRepairPrompt(request, maxTokens, session) {
   const prompt = documentRepairPrompt(request)
-  const inputTokens = tokenLength(DOCUMENT_SYSTEM_PROMPT) + tokenLength(prompt) + 32
+  const inputTokens = systemTokenLength(DOCUMENT_SYSTEM_PROMPT) + tokenLength(prompt) + 32
   if (inputTokens + maxTokens + 64 > session.sequence.contextSize) {
     throw new Error('The parser disagreement is too large for the compact local-model context')
   }
@@ -478,7 +529,7 @@ function fitDocumentRepairPrompt(request, maxTokens, session) {
 
 function fitDocumentFallbackPrompt(request, maxTokens, session) {
   const prompt = documentFallbackPrompt(request)
-  const inputTokens = tokenLength(DOCUMENT_SYSTEM_PROMPT) + tokenLength(prompt) + 32
+  const inputTokens = systemTokenLength(DOCUMENT_SYSTEM_PROMPT) + tokenLength(prompt) + 32
   if (inputTokens + maxTokens + 64 > session.sequence.contextSize) {
     throw new Error('The document fallback window is too large for the compact local-model context')
   }
@@ -525,11 +576,11 @@ async function handle(request, signal) {
     const prefixCacheReused = !coldStart && (sessionUseCounts.get(session) || 0) > 0
     sessionUseCounts.set(session, (sessionUseCounts.get(session) || 0) + 1)
     session.resetChatHistory()
-    post({ type: 'status', jobId: request.jobId, phase: 'generating' })
     if (request.type === 'plan') {
       if (!grammar) grammar = await llama.createGrammarForJsonSchema(plannerSchema)
       const maxTokens = plannerTokenBudget(request.text)
       const fitted = fitPlanPrompt(request, maxTokens, session)
+      post({ type: 'status', jobId: request.jobId, phase: 'generating' })
       const generated = await session.promptWithMeta(fitted.prompt, {
         grammar,
         budgets: { thoughtTokens: 0 },
@@ -576,6 +627,7 @@ async function handle(request, signal) {
       }
       const maxTokens = documentRepairTokenBudget(request.request)
       const fitted = fitDocumentRepairPrompt(request.request, maxTokens, session)
+      post({ type: 'status', jobId: request.jobId, phase: 'generating' })
       const generated = await session.promptWithMeta(fitted.prompt, {
         grammar: documentRepairGrammar,
         budgets: { thoughtTokens: 0 },
@@ -617,6 +669,7 @@ async function handle(request, signal) {
       }
       const maxTokens = documentFallbackTokenBudget(request.request)
       const fitted = fitDocumentFallbackPrompt(request.request, maxTokens, session)
+      post({ type: 'status', jobId: request.jobId, phase: 'generating' })
       const generated = await session.promptWithMeta(fitted.prompt, {
         grammar: documentFallbackGrammar,
         budgets: { thoughtTokens: 0 },
@@ -663,6 +716,7 @@ async function handle(request, signal) {
     let streamedText = ''
     let lastVisibleText = ''
     let timeToFirstTokenMs = null
+    post({ type: 'status', jobId: request.jobId, phase: 'generating' })
     const generated = await session.promptWithMeta(fitted.prompt, {
       grammar: chatGrammar,
       budgets: { thoughtTokens: 0 },
@@ -673,7 +727,12 @@ async function handle(request, signal) {
           timeToFirstTokenMs = Math.max(0, Math.round(perf.now() - started))
         }
         streamedText += chunk
-        const visibleText = cleanChatStreamOutput(streamedText, request.input.text)
+        let visibleText
+        try {
+          visibleText = cleanChatStreamOutput(streamedText, request.input.text)
+        } catch {
+          return
+        }
         if (!visibleText || visibleText === lastVisibleText) return
         lastVisibleText = visibleText
         post({ type: 'chat-chunk', jobId: request.jobId, text: visibleText })
