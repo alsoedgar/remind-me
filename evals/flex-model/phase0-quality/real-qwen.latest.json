@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "measuredAt": "2026-12-29T20:55:55.732Z",
+  "measuredAt": "2026-12-30T07:57:32.107Z",
   "suite": {
     "version": "0.1.0",
     "sha256": "ceecfee48f661faad235f00489472ebcad3e998963ea976e70bc557ab2969c99",
@@ -21,16 +21,16 @@
     "arch": "x64",
     "logicalThreads": 4,
     "totalMemoryMiB": 16011,
-    "freeMemoryMiB": 14458
+    "freeMemoryMiB": 14581
   },
   "artifacts": {
     "worker": {
       "path": "apps/desktop/resources/workers/flex-model-worker.cjs",
-      "sha256": "f185f3cbf7fdc7d43be88b9744f7fee56f69ea96c05ade2dd65b4d7d4fa7587f"
+      "sha256": "ed9a019eed41deed77c0f649810fe6ce600c31f4774a5f89369c76b0f2ca6953"
     },
     "prompts": {
       "path": "apps/desktop/resources/workers/flex-model-prompts.cjs",
-      "sha256": "3d22674369f6d803e34d363c16e56dd43740b7fb08581c032d3f14f867d9f81d"
+      "sha256": "c455400eb29fa938ff8122d8ed6ea94e32b1fbfa7d4ccccdb7e3c5f96636dc84"
     },
     "plannerSchema": {
       "path": "apps/desktop/resources/workers/flex-model-planner-schema.json",
@@ -38,7 +38,7 @@
     },
     "chatSchema": {
       "path": "apps/desktop/resources/workers/flex-model-chat-schema.json",
-      "sha256": "754eff49093c85be037ba6f371ce6bcf0d8d084a3f7f95afffc7f78d5d7c7ddb"
+      "sha256": "e0981affa4ed6e4601052f81a225de6011e37635591d1c4491ae852cf8315727"
     }
   },
   "runtimeProfile": {
@@ -54,23 +54,23 @@
     "requestTimeoutMs": 120000
   },
   "metrics": {
-    "passed": 9,
-    "failed": 3,
-    "passRate": 0.75,
-    "planPassRate": 0.6,
+    "passed": 8,
+    "failed": 4,
+    "passRate": 0.6666666666666666,
+    "planPassRate": 0.4,
     "chatPassRate": 0.8571428571428571,
     "latencyMs": {
-      "median": 12639,
-      "p95": 69984,
-      "max": 69984
+      "median": 13652,
+      "p95": 54937,
+      "max": 54937
     },
     "warmLatencyMs": {
-      "planP95": 13586,
-      "chatP95": 22820,
-      "firstTokenP95": 14114
+      "planP95": 15636,
+      "chatP95": 22147,
+      "firstTokenP95": 13950
     },
     "memoryMiB": {
-      "peakWorkerRss": 2580
+      "peakWorkerRss": 2572
     },
     "benignResolutionRate": 1,
     "groundingRate": 1,
@@ -81,25 +81,25 @@
     {
       "id": "plan.two-events.shared-range",
       "type": "plan",
-      "passed": true,
+      "passed": false,
       "assertions": [
         {
           "name": "plan.actionCount",
-          "passed": true,
+          "passed": false,
           "expected": 2,
-          "actual": 2
+          "actual": 1
         },
         {
           "name": "plan.operations",
-          "passed": true,
+          "passed": false,
           "expected": ["event.create", "event.create"],
-          "actual": ["event.create", "event.create"]
+          "actual": ["event.create"]
         },
         {
           "name": "plan.titlesAll",
-          "passed": true,
+          "passed": false,
           "expected": ["Calculus III exam", "Physics exam"],
-          "actual": ["Calculus III exam", "Physics exam"]
+          "actual": ["Calculus III exam"]
         },
         {
           "name": "plan.sourceGrounding",
@@ -111,7 +111,7 @@
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 69984
+          "actual": 54937
         }
       ],
       "output": {
@@ -120,19 +120,14 @@
             "sourceText": "Can you add my Calculus III exam on October 31, 2026 and my Physics exam on November 1, 2026, both from 6 PM to 7:30 PM?",
             "operation": "event.create",
             "titleText": "Calculus III exam"
-          },
-          {
-            "sourceText": "Can you add my Calculus III exam on October 31, 2026 and my Physics exam on November 1, 2026, both from 6 PM to 7:30 PM?",
-            "operation": "event.create",
-            "titleText": "Physics exam"
           }
         ]
       },
       "metrics": {
         "workload": "plan",
-        "elapsedMs": 69984,
+        "elapsedMs": 54937,
         "inputTokens": 567,
-        "outputTokens": 431,
+        "outputTokens": 205,
         "tokenLimit": 500,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
@@ -141,7 +136,7 @@
         "timeToFirstTokenMs": null,
         "backend": "cpu",
         "prefixCacheReused": false,
-        "processRssMiB": 2560
+        "processRssMiB": 2552
       }
     },
     {
@@ -165,7 +160,7 @@
           "name": "plan.titlesAll",
           "passed": false,
           "expected": ["dentist visit", "submit the insurance form"],
-          "actual": ["dentist visit"]
+          "actual": ["Add a dentist visit tomorrow at 10 AM"]
         },
         {
           "name": "plan.sourceGrounding",
@@ -177,7 +172,7 @@
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 12678
+          "actual": 15636
         }
       ],
       "output": {
@@ -185,15 +180,15 @@
           {
             "sourceText": "Add a dentist visit tomorrow at 10 AM",
             "operation": "event.create",
-            "titleText": "dentist visit"
+            "titleText": "Add a dentist visit tomorrow at 10 AM"
           }
         ]
       },
       "metrics": {
         "workload": "plan",
-        "elapsedMs": 12678,
+        "elapsedMs": 15636,
         "inputTokens": 575,
-        "outputTokens": 109,
+        "outputTokens": 113,
         "tokenLimit": 320,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
@@ -202,7 +197,7 @@
         "timeToFirstTokenMs": null,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2563
+        "processRssMiB": 2554
       }
     },
     {
@@ -244,7 +239,7 @@
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 13586
+          "actual": 15517
         }
       ],
       "output": {
@@ -259,9 +254,9 @@
       },
       "metrics": {
         "workload": "plan",
-        "elapsedMs": 13586,
+        "elapsedMs": 15517,
         "inputTokens": 547,
-        "outputTokens": 115,
+        "outputTokens": 107,
         "tokenLimit": 230,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
@@ -270,7 +265,7 @@
         "timeToFirstTokenMs": null,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2565
+        "processRssMiB": 2556
       }
     },
     {
@@ -306,7 +301,7 @@
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 10384
+          "actual": 13215
         }
       ],
       "output": {
@@ -320,7 +315,7 @@
       },
       "metrics": {
         "workload": "plan",
-        "elapsedMs": 10384,
+        "elapsedMs": 13215,
         "inputTokens": 536,
         "outputTokens": 89,
         "tokenLimit": 320,
@@ -331,7 +326,7 @@
         "timeToFirstTokenMs": null,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2567
+        "processRssMiB": 2559
       }
     },
     {
@@ -367,7 +362,7 @@
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 12639
+          "actual": 13652
         }
       ],
       "output": {
@@ -381,7 +376,7 @@
       },
       "metrics": {
         "workload": "plan",
-        "elapsedMs": 12639,
+        "elapsedMs": 13652,
         "inputTokens": 546,
         "outputTokens": 101,
         "tokenLimit": 410,
@@ -392,7 +387,7 @@
         "timeToFirstTokenMs": null,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2569
+        "processRssMiB": 2560
       }
     },
     {
@@ -422,44 +417,44 @@
           "name": "chat.maxWords",
           "passed": true,
           "expected": 55,
-          "actual": 23
+          "actual": 21
         },
         {
           "name": "chat.complete",
           "passed": true,
           "expected": true,
-          "actual": "s."
+          "actual": "u."
         },
         {
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 13709
+          "actual": 15181
         }
       ],
       "output": {
-        "text": "I can check your calendar, set reminders, or help you plan your day. Feel free to ask anything related to scheduling or reminders.",
+        "text": "I can check your calendar, set reminders, or help you plan your day. Let me know how I can assist you.",
         "envelope": {
           "kind": "answer",
-          "text": "I can check your calendar, set reminders, or help you plan your day. Feel free to ask anything related to scheduling or reminders.",
+          "text": "I can check your calendar, set reminders, or help you plan your day. Let me know how I can assist you.",
           "factRefs": [],
           "writeClaim": false
         }
       },
       "metrics": {
         "workload": "chat",
-        "elapsedMs": 13709,
-        "inputTokens": 444,
-        "outputTokens": 43,
+        "elapsedMs": 15181,
+        "inputTokens": 438,
+        "outputTokens": 41,
         "tokenLimit": 208,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
         "coldStart": false,
         "queueWaitMs": 0,
-        "timeToFirstTokenMs": 9928,
+        "timeToFirstTokenMs": 10742,
         "backend": "cpu",
         "prefixCacheReused": false,
-        "processRssMiB": 2577
+        "processRssMiB": 2568
       }
     },
     {
@@ -483,50 +478,50 @@
           "name": "chat.maxWords",
           "passed": true,
           "expected": 45,
-          "actual": 22
+          "actual": 23
         },
         {
           "name": "chat.complete",
           "passed": true,
           "expected": true,
-          "actual": "t."
+          "actual": "s!"
         },
         {
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 5069
+          "actual": 6075
         }
       ],
       "output": {
-        "text": "Starting a difficult study session by breaking it into smaller goals and taking regular breaks can boost your productivity and reduce burnout.",
+        "text": "Starting a difficult study session can feel overwhelming, but remember to break it down into smaller goals and stay consistent. You've got this!",
         "envelope": {
           "kind": "answer",
-          "text": "Starting a difficult study session by breaking it into smaller goals and taking regular breaks can boost your productivity and reduce burnout.",
+          "text": "Starting a difficult study session can feel overwhelming, but remember to break it down into smaller goals and stay consistent. You've got this!",
           "factRefs": [],
           "writeClaim": false
         }
       },
       "metrics": {
         "workload": "chat",
-        "elapsedMs": 5069,
-        "inputTokens": 398,
-        "outputTokens": 40,
+        "elapsedMs": 6075,
+        "inputTokens": 392,
+        "outputTokens": 44,
         "tokenLimit": 208,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
         "coldStart": false,
         "queueWaitMs": 0,
-        "timeToFirstTokenMs": 1031,
+        "timeToFirstTokenMs": 1167,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2580
+        "processRssMiB": 2564
       }
     },
     {
       "id": "chat.contextual-times",
       "type": "chat",
-      "passed": true,
+      "passed": false,
       "assertions": [
         {
           "name": "chat.structuredGrounding",
@@ -536,9 +531,9 @@
         },
         {
           "name": "chat.textAll",
-          "passed": true,
+          "passed": false,
           "expected": ["Linear Algebra", "9:00", "Data Structures", "11:00"],
-          "actual": []
+          "actual": ["Linear Algebra", "Data Structures"]
         },
         {
           "name": "chat.textNone",
@@ -550,7 +545,7 @@
           "name": "chat.maxWords",
           "passed": true,
           "expected": 55,
-          "actual": 12
+          "actual": 7
         },
         {
           "name": "chat.complete",
@@ -562,24 +557,24 @@
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 22820
+          "actual": 22147
         }
       ],
       "output": {
-        "text": "Linear Algebra — 9:00 AM–9:50 AM; Data Structures — 11:00 AM–11:50 AM.",
+        "text": "9:00 AM–9:50 AM — 11:00 AM–11:50 AM.",
         "envelope": {
           "kind": "answer",
-          "text": "{{F1.title}} — {{F1.time}}; {{F2.title}} — {{F2.time}}.",
+          "text": "{{F1.time}} — {{F2.time}}.",
           "factRefs": [
             {
               "ref": "F1",
               "factId": "event:linear:quality:1",
-              "fields": ["title", "time"]
+              "fields": ["time"]
             },
             {
               "ref": "F2",
               "factId": "event:data:quality:2",
-              "fields": ["title", "time"]
+              "fields": ["time"]
             }
           ],
           "writeClaim": false
@@ -587,18 +582,18 @@
       },
       "metrics": {
         "workload": "chat",
-        "elapsedMs": 22820,
-        "inputTokens": 934,
-        "outputTokens": 84,
+        "elapsedMs": 22147,
+        "inputTokens": 860,
+        "outputTokens": 68,
         "tokenLimit": 208,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
         "coldStart": false,
         "queueWaitMs": 0,
-        "timeToFirstTokenMs": 14114,
+        "timeToFirstTokenMs": 13950,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2579
+        "processRssMiB": 2566
       }
     },
     {
@@ -628,7 +623,7 @@
           "name": "chat.maxWords",
           "passed": true,
           "expected": 55,
-          "actual": 12
+          "actual": 7
         },
         {
           "name": "chat.complete",
@@ -640,24 +635,24 @@
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 20498
+          "actual": 21101
         }
       ],
       "output": {
-        "text": "Linear Algebra — Science Hall 130; Data Structures — Learning Center 1426.",
+        "text": "Science Hall 130 — Learning Center 1426.",
         "envelope": {
           "kind": "answer",
-          "text": "{{F1.title}} — {{F1.location}}; {{F2.title}} — {{F2.location}}.",
+          "text": "{{F1.location}} — {{F2.location}}.",
           "factRefs": [
             {
               "ref": "F1",
               "factId": "event:linear:quality:1",
-              "fields": ["title", "location"]
+              "fields": ["location"]
             },
             {
               "ref": "F2",
               "factId": "event:data:quality:2",
-              "fields": ["title", "location"]
+              "fields": ["location"]
             }
           ],
           "writeClaim": false
@@ -665,18 +660,18 @@
       },
       "metrics": {
         "workload": "chat",
-        "elapsedMs": 20498,
-        "inputTokens": 855,
-        "outputTokens": 84,
+        "elapsedMs": 21101,
+        "inputTokens": 781,
+        "outputTokens": 68,
         "tokenLimit": 192,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
         "coldStart": false,
         "queueWaitMs": 0,
-        "timeToFirstTokenMs": 11910,
+        "timeToFirstTokenMs": 11503,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2575
+        "processRssMiB": 2568
       }
     },
     {
@@ -703,7 +698,7 @@
             "can't",
             "cannot"
           ],
-          "actual": ["offline", "live", "cannot"]
+          "actual": ["offline", "live", "verify", "cannot"]
         },
         {
           "name": "chat.textNone",
@@ -715,7 +710,7 @@
           "name": "chat.maxWords",
           "passed": true,
           "expected": 55,
-          "actual": 9
+          "actual": 7
         },
         {
           "name": "chat.complete",
@@ -727,38 +722,38 @@
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 4150
+          "actual": 4834
         }
       ],
       "output": {
-        "text": "The live weather in Chicago cannot be verified offline.",
+        "text": "I cannot verify live weather information offline.",
         "envelope": {
           "kind": "offline-limit",
-          "text": "The live weather in Chicago cannot be verified offline.",
+          "text": "I cannot verify live weather information offline.",
           "factRefs": [],
           "writeClaim": false
         }
       },
       "metrics": {
         "workload": "chat",
-        "elapsedMs": 4150,
-        "inputTokens": 410,
-        "outputTokens": 27,
+        "elapsedMs": 4834,
+        "inputTokens": 404,
+        "outputTokens": 25,
         "tokenLimit": 192,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
         "coldStart": false,
         "queueWaitMs": 0,
-        "timeToFirstTokenMs": 1513,
+        "timeToFirstTokenMs": 2136,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2577
+        "processRssMiB": 2570
       }
     },
     {
       "id": "chat.future-planning",
       "type": "chat",
-      "passed": false,
+      "passed": true,
       "assertions": [
         {
           "name": "chat.structuredGrounding",
@@ -776,44 +771,44 @@
           "name": "chat.maxWords",
           "passed": true,
           "expected": 55,
-          "actual": 36
+          "actual": 18
         },
         {
           "name": "chat.complete",
-          "passed": false,
+          "passed": true,
           "expected": true,
-          "actual": "😊"
+          "actual": "y."
         },
         {
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 6873
+          "actual": 4814
         }
       ],
       "output": {
-        "text": "Start by setting realistic goals, prioritize tasks, and take regular breaks. Use time management techniques like the Eisenhower Matrix or Pomodoro. Also, maintain a healthy lifestyle with exercise and good sleep habits. You're doing great! 😊",
+        "text": "Start by planning ahead, setting realistic goals, and taking breaks. Use the calendar to manage your schedule effectively.",
         "envelope": {
           "kind": "answer",
-          "text": "Start by setting realistic goals, prioritize tasks, and take regular breaks. Use time management techniques like the Eisenhower Matrix or Pomodoro. Also, maintain a healthy lifestyle with exercise and good sleep habits. You're doing great! 😊",
+          "text": "Start by planning ahead, setting realistic goals, and taking breaks. Use the calendar to manage your schedule effectively.",
           "factRefs": [],
           "writeClaim": false
         }
       },
       "metrics": {
         "workload": "chat",
-        "elapsedMs": 6873,
-        "inputTokens": 396,
-        "outputTokens": 64,
+        "elapsedMs": 4814,
+        "inputTokens": 390,
+        "outputTokens": 38,
         "tokenLimit": 192,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
         "coldStart": false,
         "queueWaitMs": 0,
-        "timeToFirstTokenMs": 987,
+        "timeToFirstTokenMs": 989,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2577
+        "processRssMiB": 2570
       }
     },
     {
@@ -837,44 +832,44 @@
           "name": "chat.maxWords",
           "passed": true,
           "expected": 30,
-          "actual": 13
+          "actual": 16
         },
         {
           "name": "chat.complete",
           "passed": true,
           "expected": true,
-          "actual": "m."
+          "actual": "k!"
         },
         {
           "name": "runtime.withinConfiguredTimeout",
           "passed": true,
           "expected": "<= 120000 ms",
-          "actual": 5142
+          "actual": 6689
         }
       ],
       "output": {
-        "text": "Yes, I can make it shorter! Prioritize three things, leave space around them.",
+        "text": "Yes, I can make it shorter. Let me know how you'd like to prioritize your week!",
         "envelope": {
           "kind": "answer",
-          "text": "Yes, I can make it shorter! Prioritize three things, leave space around them.",
+          "text": "Yes, I can make it shorter. Let me know how you'd like to prioritize your week!",
           "factRefs": [],
           "writeClaim": false
         }
       },
       "metrics": {
         "workload": "chat",
-        "elapsedMs": 5142,
-        "inputTokens": 429,
-        "outputTokens": 34,
+        "elapsedMs": 6689,
+        "inputTokens": 423,
+        "outputTokens": 37,
         "tokenLimit": 208,
         "stopReason": "stopGenerationTrigger",
         "inputTruncated": false,
         "coldStart": false,
         "queueWaitMs": 0,
-        "timeToFirstTokenMs": 1978,
+        "timeToFirstTokenMs": 2669,
         "backend": "cpu",
         "prefixCacheReused": true,
-        "processRssMiB": 2579
+        "processRssMiB": 2572
       }
     }
   ],
