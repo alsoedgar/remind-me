@@ -1370,6 +1370,97 @@ function titleBeforeTemporal(raw: string, date: DateMatch | null, time: TimeMatc
     .replace(/^(?:called|named)\s+/iu, '')
 }
 
+interface DatedLabelMatch {
+  date: DateMatch
+  endDate: DateMatch | null
+  title: { value: string; start: number; end: number }
+  location: { value: string; start: number; end: number } | null
+}
+
+const datedLabelPattern = new RegExp(
+  `^((?:(?:hey|hi)[,!\\s]+)?${politeRequestPrefix}(?:please\\s+)?(?:mark|save|put|note|flag|label|block|set|add|create|schedule|book|make)\\s+(?:(?:on|from)\\s+)?)(.+?)\\s+(?:all[- ]day\\s+)?(?:down\\s+)?(as|for)\\s+(.+?)[.!?]*$`,
+  'iu'
+)
+
+const datedLabelDurationOnlyPattern =
+  /^(?:half an hour|a quarter of an hour|(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?))$/iu
+
+const datedLabelIgnoredLocationPattern =
+  /^(?:\d+(?:\s|:|[ap]m)|the (?:morning|evening|afternoon|night)|(?:morning|evening|afternoon|tonight|night|noon|midnight)\b)/iu
+
+function parseDatedLabelCreate(
+  sourceText: string,
+  context: DeterministicParserContext
+): DatedLabelMatch | null {
+  if (reminderRequestPattern.test(sourceText)) return null
+  const parsedTime = parseTimeMatch(sourceText)
+  if (parsedTime && parsedTime.period === null) return null
+
+  const match = datedLabelPattern.exec(sourceText)
+  const prefix = match?.[1]
+  const rawDate = match?.[2]
+  const connector = match?.[3]
+  const rawTitle = match?.[4]?.trim()
+  if (!prefix || !rawDate || !connector || !rawTitle) return null
+
+  if (/^(?:done|complete|completed|finished)$/iu.test(rawTitle)) return null
+  if (connector.toLocaleLowerCase() === 'for' && datedLabelDurationOnlyPattern.test(rawTitle)) {
+    return null
+  }
+
+  let date = parseDateMatch(rawDate, context.localDate)
+  if (!date) return null
+  const endDate = parseEndDateMatch(rawDate, context.localDate, date)
+  if (
+    date.anchor.kind === 'absolute' &&
+    endDate?.anchor.kind === 'absolute' &&
+    !/\b\d{4}\b/u.test(date.text) &&
+    /\b\d{4}\b/u.test(endDate.text)
+  ) {
+    const start = Temporal.PlainDate.from(date.anchor.date)
+    const end = Temporal.PlainDate.from(endDate.anchor.date)
+    date = {
+      ...date,
+      anchor: {
+        kind: 'absolute',
+        date: start.with({ year: end.year - (start.month > end.month ? 1 : 0) }).toString()
+      }
+    }
+  }
+  const dateEnd = endDate?.end ?? date.end
+  if (!/^\s*$/u.test(rawDate.slice(0, date.start)) || !/^[,.\s]*$/u.test(rawDate.slice(dateEnd))) {
+    return null
+  }
+
+  const dateOffset = prefix.length
+  const rawTitleOffset = sourceText.indexOf(rawTitle, dateOffset + rawDate.length)
+  if (rawTitleOffset < 0) return null
+
+  let titleSlice = rawTitle
+  let location: DatedLabelMatch['location'] = null
+  const locationMatch = /^(.*?)(?:,\s*|\s+)(?:at|in|location:)\s+([^,;!?]+?)\s*$/iu.exec(rawTitle)
+  if (locationMatch?.[1] && locationMatch[2]) {
+    const place = locationMatch[2].trim()
+    if (locationMatch[1].trim() && place && !datedLabelIgnoredLocationPattern.test(place)) {
+      const placeStart = rawTitleOffset + rawTitle.lastIndexOf(locationMatch[2])
+      titleSlice = locationMatch[1]
+      location = { value: place, start: placeStart, end: placeStart + place.length }
+    }
+  }
+
+  const leadingArticle = /^(?:a|an|the)\s+/iu.exec(titleSlice)
+  const titleOffset = rawTitleOffset + (leadingArticle?.[0].length ?? 0)
+  const titleValue = titleSlice.slice(leadingArticle?.[0].length ?? 0).trim()
+  if (!titleValue) return null
+
+  return {
+    date: shiftedMatch(date, dateOffset)!,
+    endDate: shiftedMatch(endDate, dateOffset),
+    title: { value: titleValue, start: titleOffset, end: titleOffset + titleValue.length },
+    location
+  }
+}
+
 function reminderTitle(raw: string, date: DateMatch | null, time: TimeMatch | null): string {
   const trailingAction = /\bto\s+(.+)$/iu.exec(raw)
   if (
@@ -1710,10 +1801,11 @@ export function parseCalendarText(
     }
   }
 
+  const datedLabel = parseDatedLabelCreate(sourceText, context)
   const completeMatch =
     /^(?:mark|complete|finish|check off)\s+(.+?)(?:\s+(?:as\s+)?done)?[.!]*$/iu.exec(sourceText)
   const hintedComplete = context.semanticHint?.operation === 'reminder.complete'
-  if (completeMatch?.[1] || hintedComplete) {
+  if (!datedLabel && (completeMatch?.[1] || hintedComplete)) {
     const query = (
       completeMatch?.[1] ??
       hintedText(sourceText, context.semanticHint?.targetSpan ?? null, evidenceId)?.value ??
@@ -2372,6 +2464,33 @@ export function parseCalendarText(
       draft: calendarIRDraftSchema.parse(draft),
       sourceText,
       matchedPattern: 'reminder-create'
+    }
+  }
+
+  if (datedLabel) {
+    const draft = baseDraft(context, sourceText, 'event.create', 'low', 0.93)
+    draft.fields.title = {
+      value: datedLabel.title.value,
+      sourceSpan: sourceSpan(datedLabel.title.start, datedLabel.title.end),
+      evidenceIds: [evidenceId]
+    }
+    draft.fields.location = datedLabel.location
+      ? {
+          value: datedLabel.location.value,
+          sourceSpan: sourceSpan(datedLabel.location.start, datedLabel.location.end),
+          evidenceIds: [evidenceId]
+        }
+      : null
+    draft.fields.when = sourcedWindow(
+      mutationWindow(datedLabel.date, datedLabel.endDate, null, true),
+      datedLabel.date.start,
+      datedLabel.endDate?.end ?? datedLabel.date.end,
+      evidenceId
+    )
+    return {
+      draft: calendarIRDraftSchema.parse(draft),
+      sourceText,
+      matchedPattern: 'event-create'
     }
   }
 
