@@ -83,14 +83,14 @@ export function parseConversationIntent(text: string): ConversationIntent | null
     return 'joke'
   }
   if (
-    /^(?:thanks|thanks a lot|thanks so much|thank you|thank you so much|thank you very much|much appreciated|i appreciate it)$/u.test(
+    /^(?:(?:(?:cool|awesome)\s+)?thanks|thanks a lot|thanks so much|thank you|thank you so much|thank you very much|thx|ty|tysm|much appreciated|i appreciate it)$/u.test(
       withoutGreeting
     )
   ) {
     return 'thanks'
   }
   if (
-    /^(?:bye|goodbye|see you|see you later|talk to you later|good night|catch you later)$/u.test(
+    /^(?:bye|goodbye|see you|see you later|talk to you later|good ?night|catch you later)$/u.test(
       withoutGreeting
     )
   ) {

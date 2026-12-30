@@ -17,6 +17,7 @@ import {
   cleanupSelection,
   parseProposalReviewCorrection,
   parseProposalReviewQuery,
+  parseQuickUtility,
   parseScopedBulkClearRequest,
   planCalendarTextHybrid,
   parseScheduleReplicationRequest,
@@ -342,8 +343,8 @@ function calendarFallbackLimitation(reason: AssistantFallbackReason, mutation: b
                 ? 'the local calendar planner is unavailable right now'
                 : 'I could not translate the request into a complete calendar plan'
   return mutation
-    ? `I did not stage a change because ${outcome}. Nothing was changed. Please restate each event or reminder with its title and any date or time you know.`
-    : `I could not resolve that calendar question because ${outcome}. Please include the event, reminder, date, or range you want me to check.`
+    ? `I didn't stage a change because ${outcome}. Nothing was changed. Try restating each event or reminder with its title and any date or time you have in mind.`
+    : `I couldn't resolve that calendar question because ${outcome}. Try mentioning the event, reminder, date, or range you'd like me to check.`
 }
 
 interface GroundedFlexibleAction {
@@ -1512,7 +1513,7 @@ function normalizedMemory(value: string): string {
 function looksLikeCalendarMutation(value: string): boolean {
   value = calendarSignalText(value)
   return (
-    /\b(?:add|block|book|bump|cancel|change|clone|complete|copy|create|delete|ditch|drop|duplicate|finish|mark|modify|move|postpone|push|put|remind|remove|rename|repeat|reschedule|save|schedule|scrap|set|shift|update)\b/iu.test(
+    /\b(?:add|block|book|bump|cancel|change|clone|complete|copy|create|delete|ditch|drop|duplicate|finish|flag|label|mark|modify|move|note|postpone|push|put|remind|remove|rename|repeat|reschedule|save|schedule|scrap|set|shift|update)\b/iu.test(
       value
     ) ||
     /\b(?:bring\s+forward|check\s+off|cross\s+off|take\s+off)\b/iu.test(value) ||
@@ -1565,7 +1566,7 @@ function isRejectedFlexibleChatTurn(value: string): boolean {
 function looksLikeCalendarRequest(value: string): boolean {
   return (
     looksLikeCalendarMutation(value) ||
-    /\b(?:agenda|appointment|assignments?|availability|available|calendar|class|conflict|course|deadlines?|due|events?|exams?|finals?|homework|meeting|midterms?|paper|plans?|projects?|quiz(?:zes)?|reminders?|schedule|tasks?|tests?|worksheet|today|tomorrow|tmr|tmrw|tmw|yesterday|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b(?:am|will|would|could)\s+i\s+(?:be\s+)?(?:free|busy)\b|\bwhat (?:do|did) i have\b|\bwhat(?:'s|s| is) (?:on|coming up|next|tomorrow|tmr|tmrw|tmw|today|due)\b|^(?:when|where)\s+is\b|^(?:find|search(?:\s+for)?|look\s+up)\b|\b(?:at|around|before|after|from|between|until|by)\s+\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\b|\b\d{1,4}[/-]\d{1,2}(?:[/-]\d{1,4})?\b/iu.test(
+    /\b(?:agenda|appointment|assignments?|availability|available|calendar|class|conflict|course|deadlines?|due|events?|exams?|finals?|homework|meeting|midterms?|paper|plans?|projects?|quiz(?:zes)?|reminders?|schedule|tasks?|tests?|worksheet|today|tomorrow|tmr|tmrw|tmw|yesterday|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b(?:am|will|would|could)\s+i\s+(?:be\s+)?(?:free|busy)\b|\bwhat (?:do|did) i have\b|\bwhat(?:'s|s| is) (?:on|coming up|next|tomorrow|tmr|tmrw|tmw|today|due)\b|^(?:when|where)\s+is\b|^(?:find|search(?:\s+for)?|look\s+up)\b|\b(?:at|around|before|after|from|between|until|by)\s+\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\b|\b(?:\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{2,4}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b/iu.test(
       value
     )
   )
@@ -2856,6 +2857,29 @@ export class PersistentAssistantService {
     const conversationIntent = requestRoute.conversationIntent
     if (conversationIntent && contextualResolution === null) {
       return this.answerConversation(conversation.id, id, conversationIntent, request.range)
+    }
+
+    if (contextualResolution === null) {
+      const quickUtility = parseQuickUtility(requestRoute.originalText, preferences.timezone)
+      if (quickUtility) {
+        trace.route = 'conversation'
+        trace.fallbackWorkload = 'none'
+        trace.fallbackReason = 'not-needed'
+        const text = this.groundedReply(
+          conversation.id,
+          id,
+          'conversation-answer',
+          [{ key: 'DETAIL', kind: 'text', value: quickUtility.detail }],
+          quickUtility.templates
+        )
+        return this.respond(conversation.id, id, request.range, {
+          kind: 'answer',
+          text,
+          relatedEventIds: [],
+          relatedReminderIds: [],
+          receipt: null
+        })
+      }
     }
 
     const previousScope = conversation.dialogueState.pendingClarification

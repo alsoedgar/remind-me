@@ -22,6 +22,13 @@ describe('local conversational intent parsing', () => {
     ['Say something encouraging about studying', 'encouragement'],
     ['Tell me a tiny joke about homework', 'joke'],
     ['Thank you so much!', 'thanks'],
+    ['thx', 'thanks'],
+    ['ty', 'thanks'],
+    ['tysm', 'thanks'],
+    ['cool thanks', 'thanks'],
+    ['awesome, thanks!', 'thanks'],
+    ['goodnight', 'goodbye'],
+    ['good night', 'goodbye'],
     ['Talk to you later', 'goodbye']
   ])('maps %s to %s', (text, intent) => {
     expect(parseConversationIntent(text)).toBe(intent)
