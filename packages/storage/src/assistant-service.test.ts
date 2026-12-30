@@ -5189,4 +5189,88 @@ describe('PersistentAssistantService', () => {
       repository.close()
     }
   })
+
+  it('answers math and literal date questions locally without calling fallback models even in fast mode', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const calendar = new PersistentCalendarService(repository)
+      const planCalendar = vi.fn(async () => ({ kind: 'not-calendar' as const }))
+      const respondGeneral = vi.fn(async () => ({
+        kind: 'answer' as const,
+        text: 'Unexpected fallback call.',
+        factRefs: [],
+        writeClaim: false
+      }))
+      const assistant = new PersistentAssistantService(repository, null, null, null, null, {
+        calendarPlanner: { planCalendar },
+        generalResponder: { respondGeneral }
+      })
+
+      for (const mode of ['local', 'fast'] as const) {
+        calendar.updatePreferences({
+          assistantModels: {
+            mode,
+            remindCore: false,
+            remindSpeak: false,
+            shortcuts: []
+          }
+        })
+        const cases: Array<[string, RegExp]> = [
+          ['9 + 10', /\b19\b/u],
+          ['10 / 2', /\b5\b/u],
+          [
+            'what day is January 19th?',
+            /January 19, \d{4} (?:is|was) a (?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)/u
+          ],
+          ['how many days until January 19th?', /January 19, \d{4}/u],
+          ['what date is 14 days from today?', /14 days from today is /u]
+        ]
+        for (const [text, pattern] of cases) {
+          const result = await assistant.send({ conversationId: null, text, range })
+          expect(result.response.kind).toBe('answer')
+          expect(result.response.text).toMatch(pattern)
+          expect(result.response.relatedEventIds).toEqual([])
+          expect(result.response.relatedReminderIds).toEqual([])
+          expect(result.response.receipt).toBeNull()
+          expect(assistant.getLastExecutionTrace()).toMatchObject({
+            route: 'conversation',
+            fallbackWorkload: 'none',
+            fallbackReason: 'not-needed'
+          })
+        }
+      }
+
+      expect(planCalendar).not.toHaveBeenCalled()
+      expect(respondGeneral).not.toHaveBeenCalled()
+    } finally {
+      repository.close()
+    }
+  })
+
+  it('does not swallow calendar countdown questions for non-literal targets', async () => {
+    const repository = new SqliteCalendarRepository(':memory:')
+    try {
+      const planCalendar = vi.fn(async () => ({ kind: 'not-calendar' as const }))
+      const respondGeneral = vi.fn(async () => ({
+        kind: 'answer' as const,
+        text: 'Check your calendar for the final exam date.',
+        factRefs: [],
+        writeClaim: false
+      }))
+      const assistant = new PersistentAssistantService(repository, null, null, null, null, {
+        calendarPlanner: { planCalendar },
+        generalResponder: { respondGeneral }
+      })
+
+      const result = await assistant.send({
+        conversationId: null,
+        text: 'how many days until my final exam?',
+        range
+      })
+      expect(result.response.kind).not.toBe('error')
+      expect(assistant.getLastExecutionTrace()?.route).toBe('calendar')
+    } finally {
+      repository.close()
+    }
+  })
 })

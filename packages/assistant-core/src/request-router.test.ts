@@ -108,5 +108,15 @@ describe('hierarchical assistant request router', () => {
       route: 'broad-chat',
       rewrites: []
     })
+    expect(routeAssistantRequest('10 / 2')).toMatchObject({
+      route: 'broad-chat',
+      rewrites: []
+    })
+    expect(routeAssistantRequest('10 - 2')).toMatchObject({
+      route: 'broad-chat',
+      rewrites: []
+    })
+    expect(routeAssistantRequest('10/19').route).toBe('calendar')
+    expect(routeAssistantRequest('2026-10-19').route).toBe('calendar')
   })
 })
