@@ -245,19 +245,19 @@ export function groundFlexChatResponse(
 
 /**
  * Return only a stable, non-writing prefix for progressive broad-chat display.
- * Two unfinished words stay hidden so a harmless-looking prefix cannot grow
+ * One unfinished word stays hidden so a harmless-looking prefix cannot grow
  * into a false "I added/moved/deleted…" claim after it has reached the UI.
  * Calendar-factual replies use the complete envelope boundary instead.
  */
 export function safeGeneralChatStreamPrefix(text: string, sourceText: string): string | null {
   const normalized = text.normalize('NFKC').trim()
-  if (!normalized) return null
+  if (!normalized || /[{}]/u.test(normalized) || claimsCalendarWrite(normalized)) return null
   const completeSentence = /[.!?]["')\]]?$/u.test(normalized)
   let stableText = normalized
   if (!completeSentence) {
     const words = [...normalized.matchAll(/\S+/gu)]
-    if (words.length <= 2) return null
-    const hiddenWord = words.at(-2)
+    if (words.length < 2) return null
+    const hiddenWord = words.at(-1)
     if (hiddenWord?.index === undefined) return null
     stableText = normalized.slice(0, hiddenWord.index).trimEnd()
   }

@@ -6412,6 +6412,8 @@ button.agenda-item:hover,
 
 .streaming-turn {
   min-width: 7rem;
+  word-break: break-word;
+  transition: opacity 140ms ease;
 }
 
 .streaming-caret {
@@ -6421,7 +6423,12 @@ button.agenda-item:hover,
   margin-left: 0.18rem;
   vertical-align: -0.12em;
   background: var(--color-accent-hover);
+  border-radius: 999px;
   animation: assistant-streaming-caret 720ms steps(1, end) infinite;
+}
+
+.reply-retry {
+  margin-top: var(--space-2);
 }
 
 .thinking-line {

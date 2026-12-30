@@ -67,9 +67,15 @@ describe('flexible chat grounding boundary', () => {
         'You have room to take this one step',
         'Tell me something encouraging'
       )
-    ).toBe('You have room to take this')
+    ).toBe('You have room to take this one')
+    expect(safeGeneralChatStreamPrefix('Take one', 'Tell me something encouraging')).toBe('Take')
+    expect(safeGeneralChatStreamPrefix('Take', 'Tell me something encouraging')).toBeNull()
     expect(
       safeGeneralChatStreamPrefix('I added the meeting.', 'Tell me something encouraging')
+    ).toBeNull()
+    expect(safeGeneralChatStreamPrefix('I added', 'Tell me something encouraging')).toBeNull()
+    expect(
+      safeGeneralChatStreamPrefix('Check {{F1.title}} next', 'Tell me something encouraging')
     ).toBeNull()
   })
 

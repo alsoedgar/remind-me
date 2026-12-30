@@ -88,6 +88,8 @@ export class FlexModelScheduler {
   private pumping = false
   private sequence = 0
 
+  constructor(private readonly isWarm: () => boolean = () => false) {}
+
   enqueue<T>(request: FlexModelScheduleRequest<T>): Promise<T> {
     if (this.pending.length >= MAX_QUEUED_JOBS) {
       return Promise.reject(new Error('The local model queue is full.'))
@@ -233,7 +235,7 @@ export class FlexModelScheduler {
         if (job.cancelled) continue
         this.active = job
         this.emitPendingStatuses()
-        this.emitStatus(job, 'loading', 0)
+        this.emitStatus(job, this.isWarm() ? 'generating' : 'loading', 0)
         try {
           const value = await job.run({
             signal: job.controller.signal,

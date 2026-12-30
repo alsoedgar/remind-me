@@ -66,6 +66,25 @@ function compactClarificationLabel(option: string): string {
   return option
 }
 
+function isRetryableAssistantTurn(text: string): boolean {
+  return /took too long to answer|could not finish that response with the local language model|local calendar planner timed out|local calendar planner is unavailable|could not resolve that calendar question because|left out the local response because/iu.test(
+    text
+  )
+}
+
+function precedingUserMessage(
+  turns: Array<{ id: string; role: string; text: string }>,
+  turnId: string
+): string | null {
+  const index = turns.findIndex((item) => item.id === turnId)
+  if (index <= 0) return null
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    const candidate = turns[cursor]
+    if (candidate?.role === 'user' && candidate.text.trim()) return candidate.text
+  }
+  return null
+}
+
 function WaitingTime(): ReactNode {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
@@ -76,7 +95,7 @@ function WaitingTime(): ReactNode {
     return () => window.clearInterval(timer)
   }, [])
   // Don't announce a ticking timer over the activity status for assistive technology.
-  return seconds >= 3 ? <small aria-hidden="true">{seconds}s</small> : null
+  return seconds >= 1 ? <small aria-hidden="true">{seconds}s</small> : null
 }
 
 export function AssistantPanel({
@@ -345,7 +364,7 @@ export function AssistantPanel({
       ? 'Checking and saving that locally…'
       : activity === 'updating'
         ? 'Updating the conversation…'
-        : 'Thinking with your calendar…')
+        : 'Reading request…')
   return (
     <>
       <section
@@ -547,6 +566,18 @@ export function AssistantPanel({
               ) : (
                 <p>{turn.text}</p>
               )}
+              {!busy && turn.role === 'assistant' && isRetryableAssistantTurn(turn.text)
+                ? (() => {
+                    const retryText = precedingUserMessage(conversation?.turns ?? [], turn.id)
+                    return retryText ? (
+                      <div className="reply-feedback reply-retry" aria-label="Retry this request">
+                        <button type="button" onClick={() => void send(retryText)}>
+                          Retry
+                        </button>
+                      </div>
+                    ) : null
+                  })()
+                : null}
               {!compact &&
               turn.role === 'assistant' &&
               turn.requestId &&

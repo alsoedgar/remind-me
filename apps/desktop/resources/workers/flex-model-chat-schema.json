@@ -4,6 +4,7 @@
     "kind": {
       "enum": ["answer", "clarification", "offline-limit", "refusal"]
     },
+    "text": { "type": "string", "minLength": 1 },
     "factRefs": {
       "type": "array",
       "maxItems": 24,
@@ -40,7 +41,6 @@
         "additionalProperties": false
       }
     },
-    "text": { "type": "string", "minLength": 1 },
     "writeClaim": { "const": false }
   },
   "required": ["kind", "text", "factRefs", "writeClaim"],

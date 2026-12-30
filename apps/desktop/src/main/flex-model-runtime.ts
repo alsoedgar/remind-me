@@ -213,7 +213,9 @@ export class OptionalFlexModelRuntime {
   private lastError: string | null = null
   private installController: AbortController | null = null
   private installPromise: Promise<FlexModelStatus> | null = null
-  private readonly scheduler = new FlexModelScheduler()
+  private readonly scheduler = new FlexModelScheduler(() =>
+    Boolean(this.child && this.runtimeState === 'ready')
+  )
   private verifiedSignature: string | null = null
   private idleTimer: ReturnType<typeof setTimeout> | null = null
   private child: UtilityProcess | null = null
@@ -345,7 +347,7 @@ export class OptionalFlexModelRuntime {
       await this.loadPersistedState()
       if (!this.enabled || this.warmthPolicy === 'memory-saver') return
       if (this.activeWorkerJob || this.child) return
-      if (totalmem() < 12 * GIBIBYTE || freemem() < 4 * GIBIBYTE) return
+      if (totalmem() < 8 * GIBIBYTE || freemem() < 3 * GIBIBYTE) return
       await this.verifyInstalledModel()
       await this.ensureChild()
       this.scheduleIdleUnload()
@@ -638,7 +640,7 @@ export class OptionalFlexModelRuntime {
     try {
       await this.verifyInstalledModel()
       if (signal.aborted) throw signal.reason
-      this.runtimeState = 'loading'
+      if (!this.child) this.runtimeState = 'loading'
       const raw = await this.runWorker(
         { type: 'plan', text, context },
         'plan',
@@ -674,7 +676,7 @@ export class OptionalFlexModelRuntime {
     try {
       await this.verifyInstalledModel()
       if (signal.aborted) throw signal.reason
-      this.runtimeState = 'loading'
+      if (!this.child) this.runtimeState = 'loading'
       const raw = await this.runWorker(
         { type: 'chat', input },
         'chat',
@@ -704,7 +706,7 @@ export class OptionalFlexModelRuntime {
     try {
       await this.verifyInstalledModel()
       if (signal.aborted) throw signal.reason
-      this.runtimeState = 'loading'
+      if (!this.child) this.runtimeState = 'loading'
       const decisions = []
       for (const disagreement of input.disagreements) {
         const partial: DocumentRepairRequest = {
@@ -746,7 +748,7 @@ export class OptionalFlexModelRuntime {
     try {
       await this.verifyInstalledModel()
       if (signal.aborted) throw signal.reason
-      this.runtimeState = 'loading'
+      if (!this.child) this.runtimeState = 'loading'
       const raw = documentFallbackModelOutputSchema.parse(
         await this.runWorker(
           { type: 'document-fallback', request: input },
@@ -833,7 +835,9 @@ export class OptionalFlexModelRuntime {
           this.activeWorkerJob = null
           active.reject(new Error(`The optional local language process exited (${code}).`))
         }
-        if (this.runtimeState === 'ready') this.runtimeState = 'idle'
+        if (this.runtimeState === 'ready' || this.runtimeState === 'loading') {
+          this.runtimeState = 'idle'
+        }
       })
     })
     try {
@@ -858,6 +862,7 @@ export class OptionalFlexModelRuntime {
         canCancel: true
       })
       if (parsed.success) {
+        if (parsed.data.phase === 'generating' && this.child) this.runtimeState = 'ready'
         try {
           active.onStatus?.(parsed.data)
         } catch {
@@ -943,7 +948,21 @@ export class OptionalFlexModelRuntime {
         removeAbortListener()
         const currentChild = this.child
         this.child = null
-        currentChild?.kill()
+        this.childPromise = null
+        this.activeProfile = null
+        if (currentChild) {
+          try {
+            currentChild.postMessage({ type: 'cancel', jobId })
+          } catch {
+            // Worker may already be exiting.
+          }
+          currentChild.kill()
+        }
+        if (signal.aborted) {
+          const reason = signal.reason
+          rejectPlan(reason instanceof Error ? reason : new FlexModelJobCancelledError())
+          return
+        }
         rejectPlan(new Error('Local model inference timed out.'))
       }, runtimeProfile.requestTimeoutMs)
       this.activeWorkerJob = {

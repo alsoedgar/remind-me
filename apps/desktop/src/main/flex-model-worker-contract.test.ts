@@ -140,6 +140,7 @@ describe('optional flexible-model worker contract', () => {
     expect(chatSchema.properties).toHaveProperty('text')
     expect(chatSchema.properties).toHaveProperty('factRefs')
     expect(chatSchema.properties).toHaveProperty('writeClaim')
+    expect(Object.keys(chatSchema.properties)).toEqual(['kind', 'text', 'factRefs', 'writeClaim'])
     expect(chatSchema.required).toEqual(['kind', 'text', 'factRefs', 'writeClaim'])
     expect(source).toContain('budgets: { thoughtTokens: 0 }')
     expect(source).toContain('onTextChunk: (chunk) =>')
@@ -348,7 +349,19 @@ describe('optional flexible-model worker contract', () => {
         'maxTokens'
       )
     ).toBe('Your next event is Dentist at 10:00 AM.')
+    const patternText = prompts.groundingEnvelopePattern(
+      JSON.stringify([{ ref: 'F1', factId: 'event:linear:occurrence', fields: ['title', 'time'] }])
+    )
+    expect(patternText.indexOf('"text"')).toBeLessThan(patternText.indexOf('"factRefs"'))
     expect(prompts.cleanChatStreamOutput('<think>Still reasoning')).toBe('')
+    expect(prompts.cleanChatStreamOutput('{"kind":"answer","text":"   ')).toBe('')
+    expect(prompts.cleanChatStreamOutput('{"kind":"answer","text":"**')).toBe('')
+    expect(prompts.cleanChatStreamOutput('{"kind":"answer","text":"<think>Still reasoning')).toBe(
+      ''
+    )
+    expect(
+      prompts.cleanChatStreamOutput('{"kind":"answer","text":"Hello there', 'Hello there')
+    ).toBe('')
     expect(
       prompts.cleanChatStreamOutput(
         '{"kind":"answer","text":"Your next event is {{F1.title}}',

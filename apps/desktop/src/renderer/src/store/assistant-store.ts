@@ -1,5 +1,9 @@
 import { create } from 'zustand'
-import type { AssistantConversation, AssistantExchange } from '@remind-me/contracts'
+import type {
+  AssistantConversation,
+  AssistantExchange,
+  FlexModelWorkload
+} from '@remind-me/contracts'
 import { useCalendarStore } from './calendar-store'
 
 interface AssistantState {
@@ -69,15 +73,18 @@ function feedbackRequestId(exchange: AssistantExchange): string | null {
 
 function modelActivityMessage(
   phase: 'queued' | 'loading' | 'generating' | 'validating' | 'cancelled',
-  queuePosition: number
+  queuePosition: number,
+  workload?: FlexModelWorkload
 ): string {
   if (phase === 'queued') {
     return queuePosition > 1
       ? `Waiting behind ${queuePosition - 1} local ${queuePosition === 2 ? 'task' : 'tasks'}…`
       : 'Waiting for the local model…'
   }
-  if (phase === 'loading') return 'Loading the private language model…'
-  if (phase === 'generating') return 'Writing a local response…'
+  if (phase === 'loading') return 'Preparing local model…'
+  if (phase === 'generating') {
+    return workload === 'plan' ? 'Working on calendar plan…' : 'Drafting reply…'
+  }
   if (phase === 'validating') return 'Checking the response against your calendar…'
   return 'Stopping the local response…'
 }
@@ -122,7 +129,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       composer: input === undefined ? '' : get().composer,
       pendingMessage: text,
       activity: 'thinking',
-      activityMessage: 'Thinking with your calendar…',
+      activityMessage: 'Reading request…',
       queuePosition: 0,
       cancelRequested: false,
       streamId,
@@ -139,7 +146,11 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
             return
           if (event.type === 'status') {
             set({
-              activityMessage: modelActivityMessage(event.status.phase, event.status.queuePosition),
+              activityMessage: modelActivityMessage(
+                event.status.phase,
+                event.status.queuePosition,
+                event.status.workload
+              ),
               queuePosition: event.status.queuePosition,
               cancelRequested: current.cancelRequested || event.status.phase === 'cancelled'
             })
@@ -148,7 +159,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
           if (!event.text.trim()) return
           set({
             activity: 'responding',
-            activityMessage: 'Responding locally…',
+            activityMessage: 'Drafting reply…',
             streamingReply: event.text
           })
         })

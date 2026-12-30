@@ -3929,7 +3929,7 @@ describe('PersistentAssistantService', () => {
 
       expect(workerStreamConnected).toBe(true)
       expect(visibleChunks.length).toBeGreaterThan(1)
-      expect(visibleChunks[0]).toBe('A small')
+      expect(visibleChunks[0]).toBe('A small step')
       expect(visibleChunks.at(-1)).toBe(result.response.text)
       expect(result.response.text).toBe('A small step can make today feel lighter.')
     } finally {
